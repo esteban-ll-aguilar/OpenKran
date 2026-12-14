@@ -2,7 +2,7 @@
 
 Cliente Git personal para Linux. Ejecuta `./openkran` desde esta carpeta para compilar y abrir. Para arrancar sin compilar usa `src-tauri/target/debug/openkran`. Este entorno incluye Rust en .cargo-local y .rustup-local. En otra máquina instala Rust estable, Git, WebKitGTK 4.1 y las dependencias de desarrollo de Tauri 2.
 
-## Uso
+## Uso  
 
 Abre solo repositorios de confianza. Git puede ejecutar hooks, filtros y asistentes configurados localmente. Para clonar elige una carpeta vacía y usa una URL SSH o HTTPS sin secretos. Configura previamente las claves o el gestor de credenciales de Git. No hay inicio de sesión integrado.
 
