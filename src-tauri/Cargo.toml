@@ -1,0 +1,15 @@
+[package]
+name = "openkran"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = "2"
+rfd = "0.15"
+
+[profile.dev]
+debug = 0
+

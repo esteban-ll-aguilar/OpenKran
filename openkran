@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ -x .cargo-local/bin/cargo ]; then
+ export CARGO_HOME="$PWD/.cargo-local" RUSTUP_HOME="$PWD/.rustup-local" PATH="$PWD/.cargo-local/bin:$PATH"
+fi
+exec cargo run --manifest-path src-tauri/Cargo.toml "$@"

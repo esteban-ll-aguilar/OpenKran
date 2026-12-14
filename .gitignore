@@ -1,0 +1,7 @@
+.cargo-local/
+.rustup-local/
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+.qa/
+
