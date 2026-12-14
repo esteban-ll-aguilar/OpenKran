@@ -1,3 +1,12 @@
+import { renderWork, submitWork } from "./work.js";
+function applyView() {
+  document.body.classList.toggle("meta", localStorage.meta === "true");
+  document.body.style.zoom = Number(localStorage.scale || 100) / 100;
+  document.body.style.height = 10000 / Number(localStorage.scale || 100) + "vh";
+  const z = document.querySelector("[data-id=zoom] span");
+  if (z) z.textContent = (localStorage.scale || 100) + "%";
+}
+applyView();
 import { graph } from "./graph.js";
 import { icons } from "./icons.js";
 const $ = (q) => document.querySelector(q),
@@ -12,7 +21,7 @@ const esc = (v) =>
   );
 const btn = (id, label = "", ic = "", title = label, cls = "") =>
   `<button class="${cls}" title="${esc(title)}" data-id="${esc(id)}">${icons[ic] || ""}<span>${esc(label)}</span></button>`;
-const basename = (p) => p.split("/").pop(),
+const basename = (p) => p.split(/[\\/]/).pop(),
   split = (s) => s.split("\0").filter(Boolean);
 const dialog = $("dialog"),
   main = $("main");
@@ -25,7 +34,6 @@ let path = "",
   data,
   layout,
   busy = false,
-  drafts = {},
   offset = 0;
 const git = (op, ...args) => invoke("run", { path, op, args });
 function modal(title, body, ok = "", value = null) {
@@ -55,35 +63,123 @@ async function task(fn) {
     document.body.classList.remove("loading");
   }
 }
+let snapshot = "",
+  checking = false,
+  nextCheck = 0,
+  retryNative = 0,
+  filter = "",
+  collapsed = false;
+const groupsOpen = new Set();
+let redo = null;
 function bar() {
   $("header").innerHTML =
-    '<img src="mark.svg"><b>OpenKran</b>' +
+    btn("open", "", "folder", "Open repository") +
+    btn("home", "Launchpad", "rocket") +
     tabs
       .map(
         (p, i) =>
-          `<div class="tab ${p === path ? "active" : ""}">${btn("tab" + i, basename(p), "folder-git-2", p)}${btn("del" + i, "", "x", "Cerrar")}</div>`,
+          '<div class="tab ' +
+          (p === path ? "active" : "") +
+          '">' +
+          btn("tab" + i, basename(p), "git-branch", p) +
+          btn("del" + i, "", "x", "Close") +
+          "</div>",
       )
       .join("") +
-    btn("home", "", "plus", "Abrir repositorio");
-  $("nav").innerHTML =
-    btn("open", "Abrir", "folder-open") +
-    btn("clone", "Clonar", "git-fork") +
-    btn("init", "Iniciar", "circle-plus") +
-    (path
-      ? "<i></i>" +
-        btn("fetch", "Fetch", "cloud-download") +
-        btn("pull", "Pull", "arrow-down-to-line") +
-        btn("push", "Push", "arrow-up-from-line") +
-        "<i></i>" +
-        btn("create", "Rama", "git-branch") +
-        btn("stash", "Stash", "archive") +
-        btn("pop", "Pop", "archive-restore") +
-        '<div class="grow"></div>' +
-        btn("find", "Buscar", "search") +
-        btn("refresh", "Actualizar", "refresh-cw")
-      : "");
+    btn("notes", "Release Notes", "clipboard-list") +
+    '<div class="grow"></div>' +
+    btn("settings", "", "settings", "View settings") +
+    btn("profile", "Default Profile", "circle-user-round", "Git identity");
+  $("nav").innerHTML = path
+    ? `<div class="repo"><div>repository${btn("home", basename(path), "chevron-down", path)}</div>${icons["chevron-right"]}<div>branch${btn("branches", data?.branch || "HEAD", "chevron-down")}</div></div>
+ <section class="actions">${btn("back", "Undo", "undo-2", "Undo local commit")}${btn("forward", "Redo", "redo-2", "Redo local commit")}${btn("pull", "Pull", "arrow-down-to-line")}${btn("fetch", "", "chevron-down", "Fetch")}${btn("push", "Push", "arrow-up-from-line")}${btn("create", "Branch", "git-branch")}${btn("stash", "Stash", "archive")}${btn("pop", "Pop", "archive-restore")}<i></i>${btn("terminal", "Terminal", "terminal")}</section>
+ <section>${btn("actions", "Actions", "settings-2")}${btn("find", "Search", "search")}</section>`
+    : btn("open", "Open", "folder-open") +
+      btn("clone", "Clone", "git-fork") +
+      btn("init", "Init", "circle-plus");
+  if (path) {
+    $("[data-id=back]").disabled =
+      !data?.branch ||
+      data.commits.find((c) => c.hash === data.head)?.parents.length !== 1 ||
+      data.changes.length > 0;
+    $("[data-id=forward]").disabled =
+      !redo || redo.base !== data?.head || redo.branch !== data?.branch;
+    $("[data-id=pop]").disabled = !data?.stashes;
+  }
 }
+function sidebar() {
+  const { groups, branch, stashes } = data;
+  const match = (v) => v.toLowerCase().includes(filter.toLowerCase());
+  const list = groups.map((g, k) =>
+    g
+      .map(({ name }, i) =>
+        match(name)
+          ? btn(
+              "ref" + k + "-" + i,
+              name,
+              ["git-branch", "globe", "tag"][k],
+              name,
+              "wide " + (!k && name === branch ? "active" : ""),
+            )
+          : "",
+      )
+      .filter(Boolean),
+  );
+  const sections = ["LOCAL", "REMOTE", "TAGS", "STASHES"];
+  $("#refs").innerHTML = sections
+    .map((name, k) => {
+      const rows =
+        list[k] ||
+        stashes
+          .split("\n")
+          .filter((v) => v && match(v))
+          .map((v) => "<pre>" + esc(v) + "</pre>");
+      return `<details ${filter || groupsOpen.has(k) ? "open" : ""}><summary>${icons[["laptop", "cloud", "tag", "archive"][k]]}${name}<small>${rows.length}</small></summary>${rows.join("")}${k === 1 ? btn("remote", "Add remote", "plus", "", "wide muted") : ""}</details>`;
+    })
+    .join("");
+  $("#viewing").textContent = list.flat().length;
+  $("#refs")
+    .querySelectorAll("details")
+    .forEach(
+      (d, i) =>
+        (d.ontoggle = () => {
+          if (!filter && d.isConnected)
+            d.open ? groupsOpen.add(i) : groupsOpen.delete(i);
+        }),
+    );
+}
+async function monitor(force = false) {
+  if (checking || busy || !path || dialog.open || document.hidden) return;
+  const root = path;
+  checking = true;
+  try {
+    let dirty = false;
+    if (Date.now() > retryNative) {
+      try {
+        dirty = await invoke("dirty", { path: root });
+      } catch {
+        retryNative = Date.now() + 60000;
+      }
+    }
+    if (!force && !dirty && Date.now() < nextCheck) return;
+    const stamp = await git("watch");
+    if (root !== path || busy || dialog.open) {
+      nextCheck = 0;
+      return;
+    }
+    nextCheck = Date.now() + (retryNative > Date.now() ? 950 : 5000);
+    if (stamp !== snapshot) await task(() => refresh(stamp));
+  } catch (e) {
+    if (path === root && $("footer")) $("footer").title = String(e);
+  } finally {
+    checking = false;
+  }
+}
+setInterval(() => monitor(), 350);
+window.addEventListener("focus", () => monitor(true));
+document.addEventListener("visibilitychange", () => monitor(true));
 function home() {
+  if (path) invoke("dirty", { path: "" }).catch(() => {});
   path = "";
   bar();
   $("footer").textContent = "OpenKran  ·  0.1.0";
@@ -93,12 +189,17 @@ async function open(p) {
   if (!p) return;
   document.body.classList.add("loading");
   const root = (await invoke("run", { op: "root", path: p, args: [] })).replace(
-    /\n$/,
+    /\r?\n$/,
     "",
   );
   if (!tabs.includes(root)) tabs.push(root);
   recent = [root, ...recent.filter((x) => x !== root)].slice(0, 10);
   localStorage.recent = JSON.stringify(recent);
+  filter = "";
+  collapsed = false;
+  main.classList.remove("collapsed");
+  redo = null;
+  data = null;
   path = root;
   query = "";
   limit = 500;
@@ -120,7 +221,8 @@ function parseStatus(raw) {
   }
   return list;
 }
-async function refresh() {
+async function refresh(stamp) {
+  stamp ??= await git("watch");
   document.body.classList.add("loading");
   const [branch, head, refs, log, status, stashes, remotes] = await Promise.all(
     ["branch", "head", "refs", "log", "status", "stashes", "remotes"].map(
@@ -155,55 +257,48 @@ async function refresh() {
     stashes: stashes.trim(),
     remotes: remotes.trim().split("\n").filter(Boolean),
   };
-  layout = graph(commits);
+  if (redo && (data.head !== redo.base || data.branch !== redo.branch))
+    redo = null;
+  layout = graph([
+    { hash: "WIP", parents: data.head ? [data.head] : [] },
+    ...commits,
+  ]);
   if (!commits.some((c) => c.hash === selected)) selected = "";
-  main.innerHTML =
-    '<aside></aside><div id="center"><div id="filter">' +
-    icons.search +
-    '<input placeholder="Buscar mensaje, autor, rama o SHA" value="' +
-    esc(query) +
-    '"></div><div id="history"></div></div><aside id="detail"></aside>';
-  $("aside").innerHTML =
-    "<h3>" +
-    icons["folder-git-2"] +
-    esc(basename(path)) +
-    "</h3>" +
-    btn("work", "Cambios   " + data.changes.length, "files", "", "wide") +
-    groups
-      .map(
-        (g, k) =>
-          `<details open><summary>${["Locales", "Remotos", "Etiquetas"][k]} <small>${g.length}</small></summary>${g.map(({ name }, i) => btn("ref" + k + "-" + i, name, ["git-branch", "globe", "tag"][k], name, "wide " + (!k && name === data.branch ? "active" : ""))).join("")}${k === 1 ? btn("remote", "Añadir remoto", "plus", "", "wide muted") : ""}</details>`,
-      )
-      .join("") +
-    "<details open><summary>Stashes</summary><pre>" +
-    esc(data.stashes || "Sin entradas") +
-    "</pre></details>";
-  $("#filter input").oninput = (e) => {
-    query = e.target.value;
-    offset = 0;
-    historyRows();
-  };
+  bar();
+  if (!$("#center")) {
+    main.innerHTML = `<aside id="side"><section>${btn("collapse", "", "circle-chevron-left", "Toggle sidebar")}${btn("list", "List", "list", "", "active")}${btn("branches", "Branches", "git-branch")}</section><p>Viewing <b id="viewing"></b></p><div class="refsearch"><input placeholder="Filter (Ctrl + Alt + f)">${icons.search}</div><div id="refs"></div></aside><div id="center"><div id="filter" hidden><input placeholder="Search commits, author, branch or SHA">${btn("hidefind", "", "x", "Close search")}</div><div id="headings"><div>BRANCH / TAG</div><div>GRAPH</div><div>COMMIT MESSAGE</div>${btn("settings", "", "settings", "View settings")}</div><div id="history"></div></div><aside id="detail"></aside>`;
+    $(".refsearch input").oninput = (e) => {
+      filter = e.target.value;
+      sidebar();
+    };
+    $("#filter input").oninput = (e) => {
+      query = e.target.value;
+      offset = 0;
+      historyRows();
+    };
+  }
+  sidebar();
   $("footer").innerHTML =
     icons["git-branch"] +
-    esc(data.branch || "HEAD separado") +
-    "<i></i>" +
-    esc(path) +
-    '<div class="grow"></div>' +
+    esc(data.branch || "HEAD") +
+    "<span>" +
     commits.length +
-    " commits cargados";
+    ' commits</span><div class="grow"></div>' +
+    btn("refresh", "", "refresh-cw", "Refresh") +
+    btn("keys", "", "keyboard", "Shortcuts") +
+    btn("zoom", "100%", "search", "Zoom") +
+    '<img src="mark.svg"> OpenKran 0.1.0';
+  applyView();
   historyRows();
   await detail();
+  snapshot = stamp;
 }
 function historyRows() {
   const h = $("#history");
+  const width = Math.max(105, layout.width + 38);
+  $("#center").style.setProperty("--lanes", width + "px");
   h.innerHTML =
-    btn(
-      "work",
-      data.changes.length + " cambios en el directorio de trabajo",
-      "circle-dot",
-      "",
-      "wide work " + (!selected ? "active" : ""),
-    ) +
+    `<button data-id="work" class="work ${!selected ? "active" : ""}"><div class="labels"></div><div class="lane">${query ? "" : layout.rows[0]}</div><b>// WIP</b>${icons.pencil}${data.changes.length}</button>` +
     data.commits
       .map((c, i) => {
         const refs = data.labels[c.hash] || [];
@@ -215,10 +310,15 @@ function historyRows() {
             .includes(query.toLowerCase())
         )
           return "";
-        return `<button data-id="row${i}" class="row ${selected === c.hash ? "active" : ""}" title="${esc(c.msg)}"><div class="labels">${refs.map((r) => '<b class="k' + r.k + '">' + esc(r.name) + "</b>").join("")}${data.head === c.hash ? "<em>HEAD</em>" : ""}</div><div class="lane" style="width:${layout.width}px">${query ? "" : layout.rows[i]}</div><span>${esc(c.msg)}</span><small>${esc(c.author)}</small><time>${new Date(c.time * 1000).toLocaleDateString("es", { day: "numeric", month: "short" })}</time></button>`;
+        const head = data.head === c.hash;
+        const ref = refs.find((r) => r.name === data.branch) || refs[0];
+        const badge = ref
+          ? `<b class="k${ref.k}">${head ? icons.check : ""}<span>${esc(ref.name)}</span>${icons[["laptop", "cloud", "tag"][ref.k]]}</b>${refs.length > 1 ? "<em>+" + (refs.length - 1) + "</em>" : ""}`
+          : "";
+        return `<button data-id="row${i}" class="row ${selected === c.hash ? "active" : ""} ${head ? "head" : ""}" title="${esc([c.msg, c.author, new Date(c.time * 1000).toLocaleString(), ...refs.map((r) => r.name)].join(" · "))}"><div class="labels">${badge}</div><div class="lane">${query ? "" : layout.rows[i + 1]}</div><span>${esc(c.msg)}</span><small>${esc(c.author)}</small><time>${new Date(c.time * 1000).toLocaleDateString()}</time></button>`;
       })
       .join("") +
-    (data.commits.length >= limit ? btn("more", "Cargar más", "plus") : "");
+    (data.commits.length >= limit ? btn("more", "Load more", "plus") : "");
   h.scrollTop = offset;
   h.onscroll = () => (offset = h.scrollTop);
 }
@@ -252,49 +352,11 @@ async function detail() {
         .join("");
     return;
   }
-  const rows = (staged) =>
-    data.changes
-      .map(({ code, file }, i) => {
-        const c = code[staged ? 0 : 1];
-        if (c === " " || (staged && c === "?")) return "";
-        return (
-          '<section class="file"><strong>' +
-          esc(c) +
-          "</strong>" +
-          btn((staged ? "cached" : "diff") + i, file, "", file, "grow") +
-          btn(
-            (staged ? "unstage" : "stage") + i,
-            "",
-            staged ? "circle-minus" : "circle-plus",
-            staged ? "Quitar del índice" : "Preparar",
-          ) +
-          "</section>"
-        );
-      })
-      .join("");
-  const staged = rows(true);
-  el.innerHTML =
-    "<h3>" +
-    icons.files +
-    "Cambios locales</h3><h4>Sin preparar</h4>" +
-    (rows(false) || "<p>Sin cambios pendientes</p>") +
-    "<h4>Preparados</h4>" +
-    (staged || "<p>Usa + para preparar un archivo</p>") +
-    '<div class="composer"><textarea placeholder="Mensaje del commit" rows="5"></textarea>' +
-    btn(
-      "commit",
-      "Commit en " + (data.branch || "HEAD"),
-      "git-commit-horizontal",
-      "",
-      "primary wide",
-    ) +
-    "</div>";
-  $("textarea").value = drafts[path] || "";
-  $("textarea").oninput = (e) => (drafts[path] = e.target.value);
-  $("[data-id=commit]").disabled = !staged;
+  renderWork({ el, data, path, btn, esc, icons, git, change, ask, task });
 }
 async function select(id) {
   selected = id;
+  bar();
   historyRows();
   await detail();
 }
@@ -307,7 +369,7 @@ async function change(op, ...args) {
     await refresh();
     throw e;
   }
-  if (op === "commit") drafts[path] = "";
+
   selected = "";
   await refresh();
   $("footer").insertAdjacentHTML("beforeend", "<i></i>✓ " + esc(op));
@@ -342,9 +404,119 @@ async function click(id) {
       await invoke("run", { op: id, path: p, args: url ? [url] : [] });
     return open(p);
   }
+  if (id === "notes")
+    return modal(
+      "OpenKran 0.1.0",
+      "<p>Live Git updates · Path and Tree · Amend · Stage all · Terminal</p>",
+    );
+  if (id === "keys")
+    return modal(
+      "Shortcuts",
+      "<pre>Ctrl / ⌘ O    Open\nCtrl / ⌘ F    Search commits\nCtrl Alt F    Filter branches\nCtrl / ⌘ R    Refresh\nCtrl / ⌘ Enter    Commit</pre>",
+    );
+  if (id === "settings" || id === "zoom") {
+    const ok = await modal(
+      "View settings",
+      '<label><input type="checkbox" id="meta" ' +
+        (document.body.classList.contains("meta") ? "checked" : "") +
+        '> Show author and date</label><label>Zoom <select id="scale">' +
+        [80, 90, 100, 110, 125]
+          .map(
+            (n) =>
+              "<option " +
+              (n === Number(localStorage.scale || 100) ? "selected" : "") +
+              ">" +
+              n +
+              "</option>",
+          )
+          .join("") +
+        "</select>%</label>",
+      "Apply",
+    );
+    if (ok) {
+      localStorage.meta = $("#meta").checked;
+      localStorage.scale = $("#scale").value;
+      applyView();
+    }
+    return;
+  }
+  if (id === "profile")
+    return modal(
+      "Default Profile",
+      "<pre>" +
+        esc(
+          await invoke("run", { path: path || ".", op: "identity", args: [] }),
+        ) +
+        "</pre>",
+    );
   if (!path) return;
+  if (id === "terminal") return invoke("terminal", { path });
+  if (id === "actions") {
+    const choice = await modal(
+      "Actions",
+      '<select id="choice">' +
+        ["refresh", "fetch", "open", "clone", "init", "remote", "keys"]
+          .map((v) => "<option>" + v + "</option>")
+          .join("") +
+        "</select>",
+      "Run",
+    );
+    if (choice) return click($("#choice").value);
+    return;
+  }
+  if (id === "back" || id === "forward") {
+    const undo = id === "back",
+      next = undo
+        ? data.commits.find((c) => c.hash === data.head)?.parents[0]
+        : redo?.tip;
+    if (!next) return;
+    const { branch, head } = data;
+    if (
+      !(await ask(
+        undo ? "Undo local commit" : "Redo local commit",
+        branch +
+          " · " +
+          head.slice(0, 8) +
+          " → " +
+          next.slice(0, 8) +
+          "\nFiles and index stay intact. Only move unpublished history.",
+        undo ? "Undo" : "Redo",
+      ))
+    )
+      return;
+    if ((await git("watch")) !== snapshot) {
+      await refresh();
+      throw "Repository changed. Review the updated state first.";
+    }
+    await change(undo ? "undo" : "redo", branch, head, next);
+    redo = undo ? { base: next, branch, tip: head } : null;
+    bar();
+    return;
+  }
+  if (id === "collapse") {
+    collapsed = !collapsed;
+    main.classList.toggle("collapsed", collapsed);
+    $("[data-id=collapse]").innerHTML =
+      icons[collapsed ? "circle-chevron-right" : "circle-chevron-left"];
+    return;
+  }
+  if (id === "branches" || id === "list") {
+    if (collapsed) await click("collapse");
+    $("#refs details").open = id === "branches" || !$("#refs details").open;
+    $(".refsearch input").focus();
+    return;
+  }
   if (id === "refresh") return refresh();
-  if (id === "find") return $("#filter input").focus();
+  if (id === "find") {
+    $("#filter").hidden = false;
+    return $("#filter input").focus();
+  }
+  if (id === "hidefind") {
+    $("#filter").hidden = true;
+    $("#filter input").value = query = "";
+    historyRows();
+    return;
+  }
   if (id === "more") {
     limit += 500;
     return refresh();
@@ -373,11 +545,7 @@ async function click(id) {
     } else if (index < 0) throw "Carga más historial para ver esta referencia.";
     return;
   }
-  if (id === "commit") {
-    const msg = drafts[path]?.trim();
-    if (!msg) throw "Escribe un mensaje para el commit.";
-    return change("commit", msg);
-  }
+  if (id === "commit" && !selected) return submitWork();
   if (id === "create" || id === "tag") {
     const name = await ask(
       id === "create" ? "Crear y cambiar de rama" : "Crear etiqueta",
@@ -466,10 +634,11 @@ document.onclick = (e) => {
   else if (id) task(() => click(id));
 };
 document.onkeydown = (e) => {
-  if (dialog.open || (e.key === "Enter" && e.target.tagName !== "TEXTAREA"))
+  if (dialog.open || (e.key === "Enter" && !e.target.closest(".wk-editor")))
     return;
-  if (e.ctrlKey && ["o", "f", "r", "Enter"].includes(e.key)) {
+  if ((e.ctrlKey || e.metaKey) && ["o", "f", "r", "Enter"].includes(e.key)) {
     e.preventDefault();
+    if (e.altKey && e.key === "f" && path) return $(".refsearch input").focus();
     task(() =>
       click({ o: "open", f: "find", r: "refresh", Enter: "commit" }[e.key]),
     );

@@ -12,7 +12,7 @@ Abre solo repositorios de confianza. Git puede ejecutar hooks, filtros y asisten
 - Pull solo admite avance rápido. Push publica la rama actual y establece el remoto de seguimiento. Stash incluye archivos nuevos.
 - Resuelve los conflictos y operaciones interrumpidas con Git antes de continuar. Usa Actualizar después de cambios externos.
 
-## Pruebas
+## Pruebas 
 
 Con Cargo en PATH ejecuta `cargo test --manifest-path src-tauri/Cargo.toml`. Para el grafo usa `node --test tests/graph.mjs` con Node 26.
 

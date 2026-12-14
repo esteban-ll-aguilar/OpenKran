@@ -17,13 +17,13 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost https://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "icon": [
-      "icons/icon.png"
+      "icons/icon.png", "icons/icon.icns", "icons/icon.ico"
     ]
   }
 }

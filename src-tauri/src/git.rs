@@ -4,7 +4,10 @@ use std::process::{Command, Stdio};
 type GitResult = Result<String, String>;
 
 fn git(dir: &Path, args: &[&str], allowed_exit: Option<i32>) -> GitResult {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+    let output = command
         .current_dir(dir)
         .args(["--no-pager", "--literal-pathspecs"])
         .args(args)
@@ -63,6 +66,67 @@ fn url(value: &str) -> Result<&str, String> {
     Ok(value)
 }
 
+fn append_metadata(out: &mut String, path: &Path) {
+    use std::fmt::Write;
+    // Deletions and files disappearing during a poll have no metadata.
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => write!(out, "{}:{:?}\0", m.len(), m.modified().ok()).unwrap(),
+        Err(_) => out.push('\0'),
+    }
+}
+
+fn watch(dir: &Path) -> GitResult {
+    // Avoid refreshing the index on disk while polling it.
+    let status = git(
+        dir,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+        ],
+        None,
+    )?;
+    let refs = git(
+        dir,
+        &["for-each-ref", "--format=%(refname)%09%(objectname)"],
+        None,
+    )?;
+    let mut fingerprint = String::with_capacity(status.len() + refs.len());
+    fingerprint.push_str(&status);
+    fingerprint.push_str(&refs);
+
+    let index = if dir.join(".git").is_dir() && std::env::var_os("GIT_INDEX_FILE").is_none() {
+        dir.join(".git/index")
+    } else {
+        // Linked worktrees and submodules can keep the index outside the root.
+        let path = git(dir, &["rev-parse", "--git-path", "index"], None)?;
+        dir.join(path.trim_end_matches('\n'))
+    };
+    append_metadata(&mut fingerprint, &index);
+
+    // Porcelain v2 has fixed fields followed by a path that may contain spaces.
+    let mut records = status.split('\0');
+    while let Some(record) = records.next() {
+        let fields = match record.as_bytes().first() {
+            Some(b'?') => 1,
+            Some(b'1') => 8,
+            Some(b'2') => {
+                records.next(); // Original path of a rename or copy.
+                9
+            }
+            Some(b'u') => 10,
+            _ => continue,
+        };
+        if let Some(path) = record.splitn(fields + 1, ' ').nth(fields) {
+            append_metadata(&mut fingerprint, &dir.join(path));
+        }
+    }
+    Ok(fingerprint)
+}
+
 pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
     if path.is_empty() || path.contains('\0') || args.iter().any(|s| s.contains('\0')) {
         return Err("Invalid path or argument".into());
@@ -108,6 +172,30 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
             exec(&cmd)
         }
         ("status", []) => exec(&["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+        ("watch", []) => watch(dir),
+        ("identity", []) => exec(&["var", "GIT_AUTHOR_IDENT"]),
+        ("undo" | "redo", [branch,old,new]) => {
+            name("heads",branch)?;
+            hash(old)?;
+            hash(new)?;
+            if exec(&["branch","--show-current"])?.trim()!=*branch {
+                return Err("Branch changed. Refresh before continuing.".into());
+            }
+            let (child,parent)=if op=="undo"{(old,new)}else{(new,old)};
+            if exec(&["show","--no-patch","--format=%P",child,"--"])?.trim()!=*parent {
+                return Err("Only a single-parent commit can be undone.".into());
+            }
+            if op=="undo" && !exec(&["branch","-r","--contains",child])?.trim().is_empty() {
+                return Err("This commit is on a remote branch. Use Revert instead.".into());
+            }
+            let gitdir=exec(&["rev-parse","--absolute-git-dir"])?;
+            if ["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-apply","rebase-merge","sequencer"].iter().any(|p|Path::new(gitdir.trim_end()).join(p).exists()) {
+                return Err("Finish the ongoing Git operation first.".into())
+            }
+            // Compare and swap the local branch. The index and files are untouched.
+            exec(&["update-ref","-m",&format!("OpenKran {op}"),&format!("refs/heads/{branch}"),new,old])
+        }
+        ("message", []) => exec(&["log", "-1", "--format=%B"]),
         ("show", [id]) => exec(&["show", "--no-patch", "--no-show-signature", "--format=%ae%x00%b", hash(id)?, "--"]),
         ("files", [id]) => exec(&["show", "--format=", "--diff-merges=first-parent", "--no-renames", "--name-only", "-z", hash(id)?, "--"]),
         ("patch", [id, f]) => exec(&["show", "--format=", "--diff-merges=first-parent", "--no-ext-diff", hash(id)?, "--", file(f)?]),
@@ -126,8 +214,12 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
             git(dir, &["diff", "--no-index", "--no-ext-diff", "--", "/dev/null", &relative], Some(1))
         }
         ("stage", [f]) => exec(&["add", "--", file(f)?]),
+        ("stageAll", []) => exec(&["add", "--all"]),
         ("unstage", [f]) => exec(&["reset", "--", file(f)?]),
+        // Path reset preserves worktree files and uses an empty tree before the first commit.
+        ("unstageAll", []) => exec(&["reset", "--", "."]),
         ("commit", [message]) if !message.trim().is_empty() => exec(&["commit", "-m", message]),
+        ("amend", [message]) if !message.trim().is_empty() => exec(&["commit", "--amend", "-m", message]),
         ("switch", [branch]) => {
             name("heads", branch)?;
             exec(&["switch", "--", branch])
@@ -228,11 +320,33 @@ mod tests {
     }
 
     #[test]
+    fn guarded_undo_redo() {
+        let r = Repo::new();
+        let base = r.commit("first");
+        let tip = r.commit("second");
+        assert!(r.call("undo", &["wrong", &tip, &base]).is_err());
+        r.ok("undo", &["main", &tip, &base]);
+        assert_eq!(r.ok("status", &[]), "A  second\0");
+        assert!(r.call("undo", &["main", &tip, &base]).is_err());
+        r.ok("redo", &["main", &base, &tip]);
+        assert_eq!(r.ok("status", &[]), "");
+        r.setup(&["update-ref", "refs/remotes/origin/main", &tip]);
+        assert!(r.call("undo", &["main", &tip, &base]).is_err());
+    }
+
+    #[test]
     fn index_and_history() {
         let r = Repo::new();
-        assert_eq!(r.ok("root", &[]).trim(), r.path());
+        assert_eq!(
+            fs::canonicalize(r.ok("root", &[]).trim()).unwrap(),
+            fs::canonicalize(r.path()).unwrap()
+        );
         assert_eq!(r.ok("log", &[]), "");
-        let f = ":(glob)*";
+        let f = if cfg!(windows) {
+            "[glob] file.txt"
+        } else {
+            ":(glob)*"
+        };
         fs::write(r.0.join(f), "hello\n").unwrap();
         assert!(r.ok("untracked", &[f]).contains("+hello"));
         r.ok("stage", &[f]);
@@ -256,6 +370,108 @@ mod tests {
         assert!(!r.ok("stashes", &[]).is_empty());
         r.ok("pop", &[]);
         assert_eq!(r.ok("status", &[]), format!(" M {f}\0"));
+    }
+
+    #[test]
+    fn bulk_index_before_and_after_first_commit() {
+        let r = Repo::new();
+        fs::write(r.0.join("a"), "one").unwrap();
+        fs::write(r.0.join("b"), "two").unwrap();
+        r.ok("stageAll", &[]);
+        assert_eq!(r.ok("status", &[]), "A  a\0A  b\0");
+        r.ok("unstageAll", &[]);
+        assert_eq!(r.ok("status", &[]), "?? a\0?? b\0");
+        r.ok("stageAll", &[]);
+        r.ok("commit", &["base"]);
+        fs::remove_file(r.0.join("a")).unwrap();
+        fs::write(r.0.join("b"), "changed").unwrap();
+        fs::write(r.0.join("c"), "three").unwrap();
+        r.ok("stageAll", &[]);
+        assert_eq!(r.ok("status", &[]), "D  a\0M  b\0A  c\0");
+        r.ok("unstageAll", &[]);
+        assert_eq!(r.ok("status", &[]), " D a\0 M b\0?? c\0");
+        assert_eq!(fs::read_to_string(r.0.join("b")).unwrap(), "changed");
+    }
+
+    #[test]
+    fn amend_and_read_full_message() {
+        let r = Repo::new();
+        assert!(r.call("amend", &["missing head"]).is_err());
+        let original = r.commit("a");
+        fs::write(r.0.join("b"), "new").unwrap();
+        r.ok("stageAll", &[]);
+        r.ok("amend", &["replacement\n\nbody\nsecond line"]);
+        assert_ne!(r.ok("head", &[]).trim(), original);
+        assert_eq!(r.ok("log", &[]).lines().count(), 1);
+        assert_eq!(r.ok("status", &[]), "");
+        assert_eq!(r.ok("message", &[]), "replacement\n\nbody\nsecond line\n\n");
+        r.ok("amend", &["message only"]);
+        assert_eq!(r.ok("message", &[]), "message only\n\n");
+    }
+
+    #[test]
+    fn watch_external_changes() {
+        let r = Repo::new();
+        let mut previous = r.ok("watch", &[]);
+        let mut changed = || {
+            let next = r.ok("watch", &[]);
+            assert_ne!(next, previous);
+            assert_eq!(next, r.ok("watch", &[]));
+            previous = next;
+        };
+        let path = r.0.join("file name");
+        fs::write(&path, "one").unwrap();
+        changed();
+        fs::write(&path, "one two").unwrap();
+        changed();
+        r.setup(&["add", "file name"]);
+        changed();
+        // An index-only timestamp change leaves porcelain and refs unchanged.
+        fs::File::options()
+            .write(true)
+            .open(r.0.join(".git/index"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        changed();
+        r.setup(&["commit", "-m", "external"]);
+        changed();
+        r.setup(&["branch", "topic"]);
+        changed();
+        fs::write(&path, "first").unwrap();
+        changed();
+        fs::write(&path, "other").unwrap();
+        // Force a distinct timestamp even on coarse filesystems.
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        changed();
+        r.setup(&["add", "file name"]);
+        changed();
+        r.setup(&["commit", "-m", "second"]);
+        changed();
+        r.setup(&["branch", "-f", "topic", "HEAD"]);
+        changed();
+        let snapshot = r.ok("watch", &[]);
+        assert!(snapshot.starts_with("# branch.oid "));
+        assert!(snapshot.contains(&format!("refs/heads/topic\t{}", r.ok("head", &[]))));
+    }
+
+    #[test]
+    fn watch_renamed_destination() {
+        let r = Repo::new();
+        r.commit("old name");
+        r.setup(&["mv", "old name", "new name"]);
+        let renamed = r.ok("watch", &[]);
+        assert!(renamed.contains(" new name\0old name\0"));
+        fs::write(r.0.join("new name"), "first edit").unwrap();
+        let edited = r.ok("watch", &[]);
+        assert_ne!(renamed, edited);
+        fs::write(r.0.join("new name"), "another edit").unwrap();
+        assert_ne!(edited, r.ok("watch", &[]));
     }
 
     #[test]
@@ -311,6 +527,11 @@ mod tests {
         for (op, arg) in [
             ("clean", "-f"),
             ("commit", " "),
+            ("amend", " "),
+            ("stageAll", "extra"),
+            ("unstageAll", "extra"),
+            ("message", "extra"),
+            ("watch", "extra"),
             ("log", "-1"),
             ("show", "--help"),
             ("stage", "../outside"),

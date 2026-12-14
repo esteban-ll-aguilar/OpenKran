@@ -10,3 +10,7 @@ OpenKran SHALL show history and support local changes and remote sync.
 #### Scenario: Commit
 - **WHEN** a user stages a file and commits
 - **THEN** history shows the new commit
+
+#### Scenario: Index review
+- **WHEN** the user switches between Path and Tree
+- **THEN** both views show the same staged and unstaged files
