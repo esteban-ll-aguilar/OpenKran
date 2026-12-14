@@ -1,0 +1,285 @@
+#viewer {
+  background: #1c1e22;
+  display: flex;
+  flex-direction: column;
+  color: #d1d2d4;
+}
+.vtitle,
+.vbar,
+.vbar > div,
+.vheading,
+.vline,
+.vcell,
+.vblame {
+  display: flex;
+  align-items: center;
+}
+.vtitle {
+  min-height: 2.85em;
+  background: #26292f;
+  border-bottom: 1px solid #373a40;
+  padding: 0 0.8em;
+  gap: 0.6em;
+  font-size: 1.06em;
+  color: #fff;
+}
+.vtitle > svg {
+  color: #efa333;
+  width: 0.8em;
+}
+.vtitle span {
+  flex: 1;
+}
+.vtitle small {
+  color: #909297;
+  font-size: 0.75em;
+}
+.vbar {
+  padding: 0.8em;
+  gap: 0.7em;
+  flex-wrap: wrap;
+}
+.vbar > div:nth-child(2) {
+  margin: auto;
+}
+.vbar button,
+.vheading button,
+.vtitle button:not([data-view="close"]) {
+  padding: 0.18em 0.72em;
+  border: 1px solid #494c52;
+  border-radius: 0;
+  font-size: 0.93em;
+}
+.vbar button:first-child {
+  border-radius: 2px 0 0 2px;
+}
+.vbar [data-view="edit"] {
+  border-color: #6886c1;
+  background: #25334a;
+}
+#viewer .chosen {
+  background: #2a3958;
+  border-color: #456294;
+  color: white;
+}
+.vbody {
+  flex: 1;
+  overflow: auto;
+  padding: 1em 0 5em;
+  font-family: ui-monospace, monospace;
+  line-height: 1.38;
+}
+.vbody code {
+  font: inherit;
+  color: #f1f1f1;
+  white-space: pre;
+  tab-size: 4;
+}
+.vbody.wrap code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+}
+.vhunk {
+  margin-bottom: 1em;
+  min-width: 100%;
+  width: max-content;
+}
+.vbody.wrap .vhunk {
+  width: 100%;
+}
+.vheading {
+  padding: 0.4em 1.5em 0.4em 3em;
+  gap: 0.6em;
+  border-bottom: 1px solid #505256;
+  position: sticky;
+  top: 0;
+  left: 0;
+  background: #1c1e22;
+  z-index: 1;
+}
+.vheading code {
+  margin-right: auto;
+  color: #c7c8c9;
+}
+.vheading button {
+  font: inherit;
+  font-family: system-ui;
+  font-size: 0.91em;
+  white-space: nowrap;
+}
+.vline,
+.vcell,
+.vblame {
+  align-items: flex-start;
+  min-height: 1.36em;
+}
+.vline i,
+.vcell i,
+.vblame i {
+  width: 3em;
+  flex: none;
+  text-align: right;
+  font-style: normal;
+  background: #1c1e22;
+  color: #87898c;
+  padding-right: 0.55em;
+  user-select: none;
+}
+.vline b {
+  font-weight: 400;
+  flex: none;
+  width: 1.2em;
+}
+.vpair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.vpair .vcell:last-child {
+  border-left: 1px solid #42454b;
+}
+.vbody .added {
+  background: #24362b;
+}
+.vbody .removed {
+  background: #392427;
+}
+.added b {
+  color: #88cf86;
+}
+.removed b {
+  color: #f89494;
+}
+.vbody.history button {
+  padding: 0.65em 1em;
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid #30333a;
+}
+.vblame button {
+  padding: 0 0.5em;
+  color: #8ebae8;
+  display: block;
+  width: 18em;
+  flex: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.vnotice {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.veditor {
+  flex: 1;
+  resize: none;
+  font: 1em/1.5 monospace;
+  tab-size: 4;
+  border: 0;
+  outline: none !important;
+}
+@media (max-width: 1450px) {
+  .vbar {
+    gap: 0.3em;
+  }
+  .vbar button {
+    padding: 0.3em 0.48em;
+  }
+}
+.vbody {
+  container-type: inline-size;
+}
+.vheading {
+  width: 100cqi;
+}
+.vheading code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vheading button {
+  flex: none;
+}
+.vbody code span {
+  white-space: inherit;
+  overflow: visible;
+}
+.syntax-accent {
+  color: #6dbced;
+}
+.syntax-string {
+  color: #b1d7a0;
+}
+.syntax-keyword {
+  color: #dba5f4;
+}
+.syntax-comment {
+  color: #8e9aab;
+}
+.vbody .removed .syntax-accent {
+  color: inherit;
+}
+.vbody .added .syntax-accent {
+  background: #1b4258;
+}
+.vbody mark {
+  color: inherit;
+  background: #38774d;
+}
+.vbody .removed mark {
+  background: #904242;
+}
+.vbar [data-view="stagefile"].chosen,
+.vbar [data-view="external"] {
+  background: #143f35;
+  border-color: #367963;
+}
+.vbar [data-view="external"] {
+  color: #adead6;
+}
+.vbar > div:has([data-view="file"]) {
+  margin-inline: auto;
+}
+.vpair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.vbody:has(.vpair) .vhunk {
+  width: 100%;
+}
+.vpair .vcell {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.vbody:has(.vpair) .vcell code {
+  padding-inline: 0.6em;
+}
+.choices {
+  max-height: 48%;
+  overflow: auto;
+}
+.choices b {
+  margin-right: auto;
+}
+.choices section,
+.operation {
+  padding: 0.4em;
+  background: #343941;
+  justify-content: space-between;
+}
+.choices button,
+.operation button {
+  border: 1px solid #6d869e;
+}
+.choices pre {
+  padding: 1em;
+  background: #243444;
+  margin: 0;
+}
+.choices pre + pre {
+  background: #303f34;
+}
+.wk-file b[data-status="!"] {
+  color: #ff9578 !important;
+}

@@ -18,6 +18,8 @@ const git = (...args) => run("git", args, { cwd: path });
 git("init", "-b", "main");
 git("config", "user.name", "OpenKran Test");
 git("config", "user.email", "example@example.com");
+git("remote", "add", "origin", "https://github.com/example/repo.git");
+const requests = [];
 const browser = await chromium.launch({
   executablePath: process.env.OPENKRAN_CHROMIUM,
   args: ["--allow-file-access-from-files"],
@@ -30,11 +32,37 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e));
   await page.exposeFunction("bridge", (cmd, a) =>
-    cmd === "dirty"
-      ? Promise.reject("fallback")
-      : cmd === "folder"
-        ? path
-        : run(bridge, [path, a.op, ...a.args], { encoding: "utf8" }),
+    cmd === "reviews"
+      ? (requests.push(a),
+        {
+          provider: "GitHub",
+          project: "example/repo",
+          authenticated: false,
+          more: false,
+          rows:
+            a.part === "files"
+              ? [{ file: "theme.css", patch: "@@ -1 +1 @@\n-old\n+new" }]
+              : a.part === "comments"
+                ? [{ author: "owner", date: "2026-12-14", body: "looks good" }]
+                : [
+                    {
+                      number: 42,
+                      title: "Review <image> & styles",
+                      head: git("rev-parse", "HEAD").toString().trim(),
+                      author: "dev",
+                      reviewers: ["owner"],
+                      assignees: [],
+                      labels: ["CSS"],
+                      updated: "2026-12-14T09:00:00Z",
+                      body: "Safe <script> text",
+                    },
+                  ],
+        })
+      : cmd === "dirty"
+        ? Promise.reject("fallback")
+        : cmd === "folder"
+          ? path
+          : run(bridge, [path, a.op, ...a.args], { encoding: "utf8" }),
   );
   await page.addInitScript(
     () => (window.__TAURI__ = { core: { invoke: window.bridge } }),
@@ -46,19 +74,34 @@ try {
       .first()
       .click();
   await click("open");
-  await page.waitForSelector("textarea");
+  await page.waitForSelector("#history");
+  if (await page.locator(".work").count())
+    throw Error("Empty repository shows WIP");
   copyFileSync("ui/index.html", path + "/index.html");
   await page.fill("[name=summary]", "Draft");
   await click("diff0");
-  await page.waitForSelector(".patch");
-  await click("close");
+  await page.waitForSelector("#viewer:not([hidden])");
+  if (
+    (await page.locator("dialog[open]").count()) ||
+    !(await page.isVisible("#detail")) ||
+    (await page.isVisible("#center"))
+  )
+    throw Error("Viewer layout");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#center:visible");
   await click("stage0");
   await page.waitForSelector("[data-id=unstage0]");
   if ((await page.inputValue("[name=summary]")) !== "Draft")
     throw Error("draft lost");
   await page.fill("[name=summary]", "Crear vista del historial");
   await click("commit");
-  await page.waitForSelector(".row");
+  await page.waitForSelector(".row.head.active");
+  await page.waitForSelector(".inspector");
+  if (await page.locator(".work").count()) throw Error("Clean repo shows WIP");
+  await page.locator(".row.head").click({ button: "right" });
+  await page.waitForSelector("#contextMenu");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#contextMenu", { state: "detached" });
   git("switch", "-c", "feature/graph");
   git("commit", "--allow-empty", "-m", "Dibujar ramas y etiquetas");
   git("switch", "main");
@@ -74,11 +117,21 @@ try {
   await page.waitForSelector("[data-id=file0]");
   await page.screenshot({ path: ".qa/test.png" });
   await click("file0");
-  await page.waitForSelector(".patch");
-  await click("close");
+  await page.waitForSelector("#viewer:not([hidden])");
+  if (
+    (await page.locator("dialog[open]").count()) ||
+    !(await page.isVisible("#detail")) ||
+    (await page.isVisible("#center"))
+  )
+    throw Error("Viewer layout");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#center:visible");
+  copyFileSync("ui/app.js", path + "/index.html");
+  await page.waitForSelector(".work");
+  if (!(await page.isVisible(".inspector")))
+    throw Error("Selection lost on external edit");
   await click("work");
   await page.fill("[name=summary]", "Live draft");
-  copyFileSync("ui/app.js", path + "/index.html");
   await page.waitForSelector("[data-id=stage0]");
   git("add", "index.html");
   await page.waitForSelector("[data-id=unstage0]");
@@ -96,6 +149,12 @@ try {
   await page.fill("[name=summary]", "Test undo");
   await click("commit");
   await page.waitForSelector("[data-id=back]:enabled");
+  await page.waitForSelector(".inspector");
+  await page.screenshot({ path: ".qa/clean.png" });
+  await click("file0");
+  await page.waitForSelector("#viewer:not([hidden])");
+  await page.screenshot({ path: ".qa/review.png" });
+  await page.keyboard.press("Escape");
   await click("back");
   await page.locator("dialog .primary").click();
   await page.waitForSelector("[data-id=forward]:enabled");
@@ -103,6 +162,108 @@ try {
   await page.locator("dialog .primary").click();
   await page.waitForSelector("[data-id=back]:enabled");
   if (git("status", "--porcelain").length) throw Error("redo");
+  const write = (await import("node:fs")).writeFileSync;
+  const file = join(path, "theme.css");
+  function theme(color) {
+    write(file, ".alert-info {\n  color: " + color + ";\n}\n");
+    git("add", "theme.css");
+    git("commit", "-m", "Use " + color);
+  }
+  theme("#0D1017");
+  git("switch", "-c", "alternative");
+  theme("#9edcff");
+  git("switch", "external");
+  theme("#ffc870");
+  await page.waitForSelector('.row.head:has-text("#ffc870")');
+  await click("file0");
+  await page.locator("[data-view=split]").click();
+  await page.waitForSelector(".vpair .added mark");
+  await page.screenshot({ path: ".qa/split.png" });
+  await page.keyboard.press("Escape");
+  try {
+    git("merge", "alternative");
+  } catch {
+    if (!git("ls-files", "-u").length) throw Error("Expected merge conflict");
+  }
+  await page.waitForSelector(".operation");
+  await click("diff0");
+  await page.waitForSelector("[data-view=both]");
+  await page.screenshot({ path: ".qa/conflict.png" });
+  await page.locator("[data-view=theirs]").click();
+  await page.locator("[data-view=save]").click();
+  await page.locator("dialog .primary").click();
+  await click("finish");
+  await page.locator("dialog .primary").click();
+  await page.waitForSelector(".inspector");
+  if (
+    git("status", "--porcelain").length ||
+    !git("show", "HEAD:theme.css").toString().includes("#9edcff") ||
+    git("rev-list", "--parents", "-n1", "HEAD").toString().trim().split(" ")
+      .length !== 3
+  )
+    throw Error("Conflict resolution failed");
+  if (requests.length)
+    throw Error("Unexpected API access before explicit request");
+  await click("requests");
+  await page.locator("[data-kind=requests] .fetch-review").click();
+  await page.waitForSelector(".pr-badge");
+  await page.fill("[data-query=requests]", "styles");
+  await page.locator("[data-number='42']").click();
+  await page.waitForSelector(".review-info");
+  if (!(await page.textContent(".review-info")).includes("<script>"))
+    throw Error("Review markup not escaped");
+  await page.screenshot({ path: ".qa/requests.png" });
+  await page.locator("[data-review=comments]").click();
+  await page.waitForSelector(".discussion pre:text('looks good')");
+  await page.locator("[data-review=files]").click();
+  await page.locator("[data-review=file]").click();
+  await page.waitForSelector("#viewer .vhunk");
+  if (
+    await page
+      .locator(
+        "#viewer [data-view=edit], #viewer [data-view=stagefile], #viewer .vheading button",
+      )
+      .count()
+  )
+    throw Error("Remote diff must be read only");
+  await page.locator("[data-review=locate]").click();
+  await page.waitForSelector(".inspector");
+  git("switch", "-c", "local-rewrite");
+  const base = git("rev-parse", "HEAD").toString().trim();
+  for (const name of ["first", "second", "third"]) {
+    write(join(path, name), name);
+    git("add", name);
+    git("commit", "-m", "local " + name);
+  }
+  await page.waitForSelector('.row.head:has-text("local third")');
+  await page
+    .locator(".row.head .labels b")
+    .dragTo(page.locator(".row[data-id=row3]"));
+  await page
+    .locator("#contextMenu button")
+    .filter({ hasText: "Interactive Rebase" })
+    .click();
+  const rows = page.locator("#rebase .rb-row");
+  await rows.first().press("s");
+  if (!(await page.locator("[data-rb=start]").isDisabled()))
+    throw Error("Invalid squash");
+  await page.click("[data-rb=reset]");
+  await rows.first().dragTo(rows.nth(1));
+  await rows.first().press("r");
+  await page.fill("#rebase input", "new subject");
+  await page.click("[data-rb=save]");
+  await rows.last().press("d");
+  await page.screenshot({ path: ".qa/rebase.png" });
+  await page.click("[data-rb=start]");
+  await page.click("dialog[open] .primary");
+  await page.waitForSelector('.row.head:has-text("local first")');
+  if (
+    git("log", "--format=%s", base + "..HEAD")
+      .toString()
+      .trim() !== "local first\nnew subject" ||
+    git("status", "--porcelain").length
+  )
+    throw Error("Interactive rebase failed");
   if (errors.length) throw errors[0];
   console.log("OK");
 } finally {

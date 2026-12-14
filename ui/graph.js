@@ -28,11 +28,12 @@ function node(lane, merge) {
 // Each occupied lane names the commit expected at its lower edge.
 // Keep slots stable across rows, reusing holes without shifting other branches.
 export function graph(commits) {
-  const lanes = [];
+  const lanes = [], centers=[];
   const bodies = commits.map(({ hash, parents }) => {
     const incoming = lanes.indexOf(hash);
     const current = incoming < 0 ? vacant(lanes) : incoming;
     lanes[current] = hash;
+    centers.push(x(current))
     let paths = "";
     lanes.forEach((target, lane) => {
       if (target !== null && lane !== current) paths += line(lane, 0, 34);
@@ -58,5 +59,5 @@ export function graph(commits) {
   const rows = bodies.map(body =>
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="34" viewBox="0 0 ${width} 34" aria-hidden="true">${body}</svg>`
   );
-  return { width, rows };
+  return { width, rows, ...(rows.length ? {centers}: {}) };
 }

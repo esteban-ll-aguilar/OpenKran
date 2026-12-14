@@ -1,0 +1,120 @@
+#reviews summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: #aaacb1;
+  font-weight: 600;
+  height: 37px;
+  border-top: 1px solid var(--line);
+  font-size: 0.94em;
+}
+#reviews summary:before {
+  content: "›";
+  font: 23px system-ui;
+  margin-right: 6px;
+}
+#reviews details[open] > summary:before {
+  transform: rotate(90deg);
+}
+#reviews summary small {
+  margin-left: auto;
+  color: #9cb3f7;
+  padding-right: 12px;
+}
+#reviews section {
+  padding: 4px 8px;
+  gap: 3px;
+  font-size: 0.88em;
+}
+#reviews input {
+  padding: 5px;
+  margin: 4px 6px;
+  width: calc(100% - 12px);
+}
+#reviews select {
+  padding: 4px;
+  min-width: 0;
+}
+#reviews section button {
+  padding: 5px;
+}
+#reviews .wide {
+  padding-left: 16px;
+  font-size: 0.92em;
+}
+#reviews .wide small {
+  color: #89b4f5;
+}
+#reviews .fetch-review {
+  margin: 4px 8px 12px;
+  background: #303d5b;
+}
+#reviews p {
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+#reviews [role="alert"] {
+  color: #ffbc9d;
+}
+.review-info {
+  padding: 1em;
+  overflow-wrap: anywhere;
+}
+.review-info section {
+  justify-content: space-between;
+}
+.review-info h2 {
+  font-size: 1.32em;
+}
+.review-info p,
+.review-info pre {
+  padding: 0;
+  font: inherit;
+  line-height: 1.45;
+}
+.review-info pre {
+  user-select: text;
+}
+.review-info p b {
+  color: #79d8a8;
+}
+.review-info .route,
+.review-info div span,
+.pr-badge {
+  background: #1e414d;
+  color: #77d5ed;
+  border-radius: 4px;
+  padding: 0.22em 0.5em;
+}
+.review-info div span {
+  display: inline-block;
+  margin: 2px;
+}
+.review-info > button {
+  border: 1px solid #505d72;
+  margin: 6px 0;
+}
+.pr-badge {
+  font-size: 0.81em;
+  white-space: nowrap;
+  margin-left: 6px;
+  font-weight: 500;
+}
+.review-tabs {
+  border-block: 1px solid #39404d;
+  margin: 1em 0;
+}
+.discussion button {
+  width: 100%;
+}
+.review-info .discussion span {
+  background: none;
+  color: inherit;
+  padding: 0;
+}
+.discussion pre {
+  font-size: 0.93em;
+  padding-bottom: 1em;
+  border-bottom: 1px solid #393e49;
+}

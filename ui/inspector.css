@@ -1,0 +1,213 @@
+#detail > .inspector {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  height: 100%;
+  min-height: 31em;
+  padding-inline: 0.85em;
+  container-type: inline-size;
+}
+.inspector :is(button, label, summary) {
+  padding: 0.3em 0.45em;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.ins-header,
+.ins-counts,
+.ins-counts span,
+.ins-tools,
+.ins-tools label,
+.inspector i,
+.ins-avatar {
+  display: flex;
+  align-items: center;
+}
+.ins-header {
+  min-height: 3em;
+  border-bottom: 1px solid var(--line);
+  margin-inline: -0.85em;
+  padding-inline: 1em;
+}
+.ins-header button {
+  color: #fafafa;
+}
+.ins-header [role="status"] {
+  color: var(--mint);
+}
+.ins-header [aria-haspopup] {
+  margin-left: auto;
+  letter-spacing: 0.12em;
+  border: 1px solid #505358;
+  padding-inline: 0.8em;
+}
+.ins-message {
+  margin: 0.75em 0 1.1em;
+  padding: 0.6em;
+  background: #202328;
+  border: 1px solid #32353b;
+  border-radius: 5px;
+  font-size: 1.28em;
+  height: 8.4em;
+  min-height: 3em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  user-select: text;
+}
+.ins-author {
+  display: grid;
+  grid-template-columns: 3.25em minmax(0, 1fr) auto;
+  gap: 0.2em 0.65em;
+  align-items: center;
+  color: var(--dim);
+}
+.ins-avatar {
+  grid-row: span 2;
+  width: 100%;
+  aspect-ratio: 1;
+  justify-content: center;
+  background: #235968;
+  color: #ebfafa;
+  border-radius: 3px;
+  font-size: 1.3em;
+  font-weight: 600;
+}
+.ins-author span:first-of-type {
+  font-size: 1.15em;
+  color: #dedfe0;
+}
+.ins-author span:last-child {
+  grid-column: 2 / -1;
+}
+.ins-author time,
+.ins-parents button {
+  color: #c8c9cc;
+}
+.ins-parents {
+  max-width: 55cqi;
+  max-height: 4em;
+  overflow: auto;
+  text-align: right;
+}
+.ins-parents button {
+  display: inline-flex;
+  padding: 0.12em 0.2em;
+  font-family: monospace;
+}
+.ins-counts {
+  margin: 2.35em 0 0.45em;
+  flex-wrap: wrap;
+  gap: 0.35em 0.85em;
+}
+.inspector i {
+  margin-right: 0.45em;
+  font-size: 0.88em;
+  flex: none;
+}
+.inspector i[data-code="M"],
+.inspector i[data-code="T"] {
+  color: #f4ae44;
+}
+.inspector i[data-code="A"] {
+  color: #66c66a;
+}
+.inspector i[data-code="A"] svg {
+  stroke-width: 4;
+}
+.inspector i[data-code="D"] {
+  color: #ff8078;
+}
+.inspector i[data-code="R"],
+.inspector i[data-code="C"] {
+  color: #74afff;
+}
+.ins-tools {
+  min-height: 3em;
+  border-bottom: 1px solid var(--line);
+}
+.ins-tools button {
+  justify-content: center;
+  border-radius: 0;
+}
+.ins-tools [data-id="sort"] {
+  margin-right: auto;
+  font-size: 1.15em;
+}
+.ins-tools [data-id="sort"][aria-pressed="true"] svg {
+  transform: scaleY(-1);
+}
+.ins-tools :is([data-id="path"], [data-id="tree"]) {
+  border: 1px solid #505358;
+  width: 5.1em;
+  height: 1.95em;
+}
+.ins-tools button[aria-pressed="true"]:not([data-id="sort"]) {
+  background: #303d5b;
+  color: white;
+}
+.ins-tools label {
+  gap: 0.4em;
+  margin-left: 7%;
+  white-space: nowrap;
+}
+.ins-tools input {
+  width: 1em;
+  height: 1em;
+  accent-color: var(--mint);
+}
+.ins-files {
+  flex: 1 0 6em;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-color: #474a50 transparent;
+}
+.ins-files button {
+  width: 100%;
+  height: 2.4em;
+  padding-left: 0.75em;
+  font-size: 1.12em;
+  gap: 0;
+  white-space: pre;
+}
+.ins-files button[aria-current="true"] {
+  background: #24314b;
+  color: white;
+}
+.ins-files span {
+  white-space: pre;
+}
+.ins-files .ins-path {
+  color: #94979d;
+  flex: 0 1 auto;
+}
+.ins-files span:last-child {
+  flex: 0 0 auto;
+  max-width: calc(100% - 1.5em);
+}
+.ins-files details {
+  padding-left: 1em;
+}
+.ins-files summary {
+  margin-left: -1em;
+  padding-block: 0.55em;
+  overflow-wrap: anywhere;
+}
+.ins-files summary svg {
+  vertical-align: middle;
+  margin-right: 0.25em;
+}
+@container (max-width: 390px) {
+  .ins-tools label {
+    margin-left: auto;
+    padding-inline: 0;
+  }
+  .ins-tools {
+    font-size: 0.9em;
+  }
+  .ins-tools :is([data-id="path"], [data-id="tree"]) {
+    width: 4.5em;
+  }
+  .ins-parents {
+    max-width: 40cqi;
+  }
+}

@@ -1,0 +1,60 @@
+#contextMenu {
+  position: fixed;
+  z-index: 1000;
+  width: clamp(340px, 20vw, 512px);
+  padding: 0.7em 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color-scheme: light;
+  color: #303638;
+  background: white;
+  font: clamp(14px, 0.78vw, 20px) system-ui;
+  border-radius: 0.7em;
+  box-shadow:
+    0 8px 32px #0005,
+    0 1px 4px #0003;
+}
+#contextMenu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.31em 1.25em;
+  line-height: 1.38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 0;
+}
+#contextMenu button:is(:hover, :focus-visible):enabled {
+  background: #e2edfc;
+  color: #142e54;
+  outline: none;
+}
+#contextMenu button:disabled {
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+#contextMenu hr {
+  margin: 0.5em 0;
+  border: 0;
+  border-top: 1px solid #e4e5e6;
+}
+#contextMenu [aria-expanded]::after {
+  content: "›";
+  float: right;
+  color: #676d70;
+}
+#contextMenu [aria-expanded="true"]::after {
+  transform: rotate(90deg);
+}
+#contextMenu div {
+  background: #f3f6fa;
+  padding-left: 1em;
+}
+#menuMessage {
+  width: 100%;
+  font: inherit;
+  resize: vertical;
+}

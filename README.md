@@ -10,10 +10,19 @@ Abre solo repositorios de confianza. Git puede ejecutar hooks, filtros y asisten
 - Selecciona un commit para ver sus archivos. Pulsa un archivo para ver el diff. Rama parte del commit seleccionado o de HEAD en la vista Cambios.
 - Usa + y − para preparar o retirar archivos. Ctrl+Enter confirma desde el mensaje. El commit incluye todo el índice.
 - Pull solo admite avance rápido. Push publica la rama actual y establece el remoto de seguimiento. Stash incluye archivos nuevos.
-- Resuelve los conflictos y operaciones interrumpidas con Git antes de continuar. Usa Actualizar después de cambios externos.
+- Al quedar limpio el repositorio se oculta WIP. Pulsa un archivo del commit para revisar el diff en el centro. Escape vuelve al grafo. El botón derecho sobre un commit abre sus acciones.
+- File View muestra el contenido de la revisión. Edit This File y Edit in VS Code actúan sobre la copia de trabajo. Revert Hunk en un commit exige que el archivo esté limpio y coincida con la revisión.
+- Para conflictos de texto elige el contenido actual, entrante o ambos, revisa el resultado, guarda y prepara el archivo. Continue termina el merge. Para conflictos de archivos binarios, eliminados o renombrados utiliza Git.
+- Los cambios externos se detectan automáticamente. Ctrl+R permite actualizar manualmente.
 
-## Pruebas 
+## GitHub y GitLab
 
-Con Cargo en PATH ejecuta `cargo test --manifest-path src-tauri/Cargo.toml`. Para el grafo usa `node --test tests/graph.mjs` con Node 26.
+Abre Pull Requests o Issues, elige un remoto y pulsa Load. La aplicación consulta GitHub.com o GitLab.com al pedirlo. Puedes buscar, filtrar, leer comentarios y revisar diferencias de archivos. La lista carga 50 entradas por página antes de separar las incidencias de las solicitudes. La búsqueda solo cubre los resultados cargados. La creación y la publicación de comentarios se hacen en el navegador del proveedor.
+
+Para repositorios privados inicia OpenKran con un token de lectura en la variable de entorno `GH_TOKEN` o `GITLAB_TOKEN`. La aplicación también reconoce `GITHUB_TOKEN` y `GLAB_TOKEN`. Estos valores se usan en memoria para las consultas de revisión. No escribas tokens en la URL del remoto ni en archivos del proyecto. GitLab puede exigir autenticación para leer comentarios públicos. La autenticación SSH/HTTPS para operaciones Git se configura por separado.
+
+## Pruebas
+
+Con Cargo en PATH ejecuta `cargo test --manifest-path src-tauri/Cargo.toml`. Para el grafo y el visor usa `node --test tests/graph.mjs tests/viewer.mjs`. Las instrucciones de prueba de interfaz están en `tests/live.mjs`.
 
 Los iconos de interfaz se distribuyen con la licencia incluida en ui/LUCIDE-LICENSE.

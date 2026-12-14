@@ -219,6 +219,57 @@ main {
 main.collapsed {
   grid-template-columns: 36px minmax(0, 1fr) clamp(289px, 25vw, 499px);
 }
+#viewer {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.review-file,
+.pinned {
+  background: #303e5b;
+}
+.collapsed #side [data-id="collapse"] svg {
+  transform: rotate(180deg);
+}
+.reviewing.collapsed #side {
+  overflow: hidden;
+}
+body:has(#viewer:not([hidden])) #center {
+  display: none;
+}
+.reviewing.collapsed #side #refs {
+  display: block;
+}
+.reviewing.collapsed #refs details > *:not(summary) {
+  display: none;
+}
+.reviewing.collapsed #refs summary {
+  font-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: 48px;
+  border: 0;
+}
+.reviewing.collapsed #refs summary:before {
+  display: none;
+}
+.reviewing.collapsed #refs summary svg {
+  width: 20px;
+  height: 20px;
+}
+.reviewing.collapsed #refs summary small {
+  font-size: 12px;
+  margin: 0;
+  padding: 0;
+}
+.reviewing.collapsed #side > section {
+  margin: 6px 0 10px;
+}
+.reviewing.collapsed #side > section button:first-child {
+  margin: 0;
+  width: 100%;
+}
 .collapsed #side > :not(section),
 .collapsed #side button:not(:first-child) {
   display: none;
@@ -289,7 +340,15 @@ aside {
   font: 23px system-ui;
   margin-right: 6px;
 }
-#refs details[open] summary:before {
+#refs .remote-group {
+  padding-left: 1em;
+}
+#refs .remote-group summary {
+  border: 0;
+  font-weight: 400;
+  color: #dbdce0;
+}
+#refs details[open] > summary:before {
   transform: rotate(90deg);
 }
 #refs small {
@@ -417,6 +476,27 @@ em,
 }
 .lane svg {
   position: relative;
+}
+.author-dot {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #08a6bf;
+  color: white;
+  background: #285565;
+  display: grid;
+  place-items: center;
+  font: 600 11px system-ui;
+}
+.row:not(.head) .labels .k0 {
+  background: #1e3d47;
+}
+.tab button:first-child {
+  min-width: 0;
+  flex: 1;
 }
 .work .lane circle {
   r: 12px;

@@ -19,6 +19,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
-      - run: node --test tests/graph.mjs
+      - run: node --test tests/graph.mjs tests/viewer.mjs tests/rebase.mjs
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo build --locked --features custom-protocol --manifest-path src-tauri/Cargo.toml

@@ -10,6 +10,7 @@
     "windows": [
       {
         "title": "OpenKran",
+        "dragDropEnabled": false,
         "width": 1360,
         "height": 820,
         "minWidth": 990,

@@ -1,4 +1,14 @@
 import { renderWork, submitWork } from "./work.js";
+import { interactiveRebase } from "./rebase.js";
+import { reviews, reviewBadge, showReviews } from "./reviews.js";
+import { renderInspector } from "./inspector.js";
+import { renderViewer, editing, release } from "./viewer.js";
+import { showMenu } from "./menu.js";
+let viewing = null,
+  follow = true,
+  soloName = "",
+  pinned = new Set(),
+  visibleRows = [];
 function applyView() {
   document.body.classList.toggle("meta", localStorage.meta === "true");
   document.body.style.zoom = Number(localStorage.scale || 100) / 100;
@@ -40,11 +50,12 @@ function modal(title, body, ok = "", value = null) {
   dialog.innerHTML = `<form><h2>${esc(title)}</h2>${body}${value === null ? "" : '<input autofocus required autocomplete="off" value="' + esc(value) + '">'}<section><button type="button" data-id="close">${ok ? "Cancelar" : "Cerrar"}</button>${ok ? '<button class="primary">' + esc(ok) + "</button>" : ""}</section></form>`;
   dialog.showModal();
   return new Promise((resolve) => {
-    dialog.onclose = () => resolve(null);
-    $("form").onsubmit = (e) => {
+    dialog.onclose = () => { if(!dialog.open)resolve(null) };
+    dialog.querySelector("form").onsubmit = (e) => {
       e.preventDefault();
-      resolve($("dialog input")?.value.trim() ?? true);
+      const answer = dialog.querySelector("input")?.value.trim() ?? true;
       dialog.close();
+      resolve(answer);
     };
   });
 }
@@ -70,6 +81,7 @@ let snapshot = "",
   filter = "",
   collapsed = false;
 const groupsOpen = new Set();
+const remoteOpen = new Set();
 let redo = null;
 function bar() {
   $("header").innerHTML =
@@ -105,6 +117,7 @@ function bar() {
     $("[data-id=forward]").disabled =
       !redo || redo.base !== data?.head || redo.branch !== data?.branch;
     $("[data-id=pop]").disabled = !data?.stashes;
+    $("[data-id=stash]").disabled = !data?.changes?.length;
   }
 }
 function sidebar() {
@@ -126,20 +139,69 @@ function sidebar() {
       .filter(Boolean),
   );
   const sections = ["LOCAL", "REMOTE", "TAGS", "STASHES"];
-  $("#refs").innerHTML = sections
-    .map((name, k) => {
-      const rows =
-        list[k] ||
-        stashes
-          .split("\n")
-          .filter((v) => v && match(v))
-          .map((v) => "<pre>" + esc(v) + "</pre>");
-      return `<details ${filter || groupsOpen.has(k) ? "open" : ""}><summary>${icons[["laptop", "cloud", "tag", "archive"][k]]}${name}<small>${rows.length}</small></summary>${rows.join("")}${k === 1 ? btn("remote", "Add remote", "plus", "", "wide muted") : ""}</details>`;
-    })
+  const remoteGroups = new Map(data.remotes.map((r) => [r, []]));
+  groups[1].forEach(({ name }, i) => {
+    if (!match(name)) return;
+    const remote =
+      data.remotes
+        .filter((r) => name.startsWith(r + "/"))
+        .sort((a, b) => b.length - a.length)[0] || name.split("/")[0];
+    if (!remoteGroups.has(remote)) remoteGroups.set(remote, []);
+    remoteGroups
+      .get(remote)
+      .push(
+        btn(
+          "ref1-" + i,
+          name.slice(remote.length + 1),
+          "git-branch",
+          name,
+          "wide",
+        ),
+      );
+  });
+  const remoteTree = [...remoteGroups]
+    .map(([name, rows]) =>
+      filter && !rows.length
+        ? ""
+        : `<details class="remote-group" data-name="${esc(name)}" ${remoteOpen.has(name) || filter ? "open" : ""}><summary>${icons.cloud}${esc(name)}<small>${rows.length}</small></summary>${rows.join("")}</details>`,
+    )
     .join("");
+  $("#refs").innerHTML =
+    (soloName
+      ? btn(
+          "clearSolo",
+          "Solo · " + soloName,
+          "x",
+          "Show all branches",
+          "wide active",
+        )
+      : "") +
+    data.groups[0]
+      .map(({ name }, i) =>
+        pinned.has(name) && match(name)
+          ? btn("ref0-" + i, name, "git-branch", name, "wide pinned")
+          : "",
+      )
+      .join("") +
+    sections
+      .map((name, k) => {
+        const rows =
+          list[k] ||
+          stashes
+            .split("\n")
+            .filter((v) => v && match(v))
+            .map((v) => "<pre>" + esc(v) + "</pre>");
+        return `<details ${filter || groupsOpen.has(k) ? "open" : ""}><summary>${icons[["laptop", "cloud", "tag", "archive"][k]]}${name}<small>${rows.length}</small></summary>${k === 1 ? remoteTree : rows.join("")}${k === 1 ? btn("remote", "Add remote", "plus", "", "wide muted") : ""}</details>`;
+      })
+      .join("");
   $("#viewing").textContent = list.flat().length;
+  const current = data.groups[0].findIndex((r) => r.name === data.branch);
+  for (const node of document.querySelectorAll(
+    '#refs [data-id="ref0-' + current + '"]',
+  ))
+    node.draggable = true;
   $("#refs")
-    .querySelectorAll("details")
+    .querySelectorAll(":scope > details")
     .forEach(
       (d, i) =>
         (d.ontoggle = () => {
@@ -147,9 +209,25 @@ function sidebar() {
             d.open ? groupsOpen.add(i) : groupsOpen.delete(i);
         }),
     );
+  for (const d of document.querySelectorAll(".remote-group"))
+    d.ontoggle = () => {
+      if (!filter && d.isConnected)
+        d.open
+          ? remoteOpen.add(d.dataset.name)
+          : remoteOpen.delete(d.dataset.name);
+    };
 }
 async function monitor(force = false) {
-  if (checking || busy || !path || dialog.open || document.hidden) return;
+  if (
+    checking ||
+    busy ||
+    !path ||
+    dialog.open ||
+    editing($("#viewer")) ||
+    $("#contextMenu") ||
+    document.hidden
+  )
+    return;
   const root = path;
   checking = true;
   try {
@@ -179,6 +257,7 @@ setInterval(() => monitor(), 350);
 window.addEventListener("focus", () => monitor(true));
 document.addEventListener("visibilitychange", () => monitor(true));
 function home() {
+  closeViewer();
   if (path) invoke("dirty", { path: "" }).catch(() => {});
   path = "";
   bar();
@@ -196,6 +275,10 @@ async function open(p) {
   recent = [root, ...recent.filter((x) => x !== root)].slice(0, 10);
   localStorage.recent = JSON.stringify(recent);
   filter = "";
+  closeViewer();
+  pinned = new Set(JSON.parse(localStorage.getItem("pins:" + root) || "[]"));
+  soloName = "";
+  follow = true;
   collapsed = false;
   main.classList.remove("collapsed");
   redo = null;
@@ -217,18 +300,30 @@ function parseStatus(raw) {
       code = line.slice(0, 2),
       file = line.slice(3);
     if (/[RC]/.test(code)) i++;
-    list.push({ code, file });
+    list.push({
+      code,
+      file,
+      conflict: ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(code),
+    });
   }
   return list;
 }
 async function refresh(stamp) {
   stamp ??= await git("watch");
   document.body.classList.add("loading");
-  const [branch, head, refs, log, status, stashes, remotes] = await Promise.all(
-    ["branch", "head", "refs", "log", "status", "stashes", "remotes"].map(
-      (op) => (op === "log" ? git(op, String(limit)) : git(op)),
-    ),
-  );
+  const [branch, head, refs, log, status, stashes, remotes, operation] =
+    await Promise.all(
+      [
+        "branch",
+        "head",
+        "refs",
+        "log",
+        "status",
+        "stashes",
+        "remotes",
+        "operation",
+      ].map((op) => (op === "log" ? git(op, String(limit)) : git(op))),
+    );
   const commits = log
     .split("\n")
     .filter(Boolean)
@@ -254,19 +349,39 @@ async function refresh(stamp) {
     labels,
     commits,
     changes: parseStatus(status),
+    operation,
     stashes: stashes.trim(),
     remotes: remotes.trim().split("\n").filter(Boolean),
   };
   if (redo && (data.head !== redo.base || data.branch !== redo.branch))
     redo = null;
-  layout = graph([
-    { hash: "WIP", parents: data.head ? [data.head] : [] },
-    ...commits,
-  ]);
-  if (!commits.some((c) => c.hash === selected)) selected = "";
+  if (!selected || !commits.some((c) => c.hash === selected)) follow = true;
+  if (follow)
+    selected =
+      data.changes.length || data.operation
+        ? ""
+        : commits.find((c) => c.hash === data.head)?.hash ||
+          commits[0]?.hash ||
+          "";
+  if (viewing && (viewing.hash !== selected || viewing.mode === "remote"))
+    closeViewer();
+  if (viewing && !selected) {
+    const entry = data.changes.find((c) => c.file === viewing.file);
+    if (!entry) closeViewer();
+    else if (entry.conflict) viewing.mode = "conflict";
+    else if (entry.code === "??") viewing.mode = "untracked";
+    else if (entry.code[1] === " ") viewing.mode = "cached";
+    else if (entry.code[0] === " " || viewing.mode === "untracked")
+      viewing.mode = "diff";
+  }
+  buildLayout();
   bar();
   if (!$("#center")) {
     main.innerHTML = `<aside id="side"><section>${btn("collapse", "", "circle-chevron-left", "Toggle sidebar")}${btn("list", "List", "list", "", "active")}${btn("branches", "Branches", "git-branch")}</section><p>Viewing <b id="viewing"></b></p><div class="refsearch"><input placeholder="Filter (Ctrl + Alt + f)">${icons.search}</div><div id="refs"></div></aside><div id="center"><div id="filter" hidden><input placeholder="Search commits, author, branch or SHA">${btn("hidefind", "", "x", "Close search")}</div><div id="headings"><div>BRANCH / TAG</div><div>GRAPH</div><div>COMMIT MESSAGE</div>${btn("settings", "", "settings", "View settings")}</div><div id="history"></div></div><aside id="detail"></aside>`;
+    $("#center").insertAdjacentHTML(
+      "afterend",
+      '<div hidden id="viewer"></div>',
+    );
     $(".refsearch input").oninput = (e) => {
       filter = e.target.value;
       sidebar();
@@ -278,7 +393,23 @@ async function refresh(stamp) {
     };
   }
   sidebar();
+  if (!$("#reviews"))
+    $("#side").insertAdjacentHTML("beforeend", '<div id="reviews"></div>');
+  reviews({
+    path,
+    remotes: data.remotes,
+    invoke,
+    esc,
+    icons,
+    go,
+    task,
+    historyRows,
+    closeViewer,
+    detail,
+    openFile,
+  });
   $("footer").innerHTML =
+    btn("requests", "Pull Requests", "git-pull-request") +
     icons["git-branch"] +
     esc(data.branch || "HEAD") +
     "<span>" +
@@ -291,16 +422,38 @@ async function refresh(stamp) {
   applyView();
   historyRows();
   await detail();
+  if (viewing) await drawViewer();
   snapshot = stamp;
+}
+function buildLayout() {
+  const tip = data.groups[0].find((r) => r.name === soloName);
+  if (!tip) soloName = "";
+  const allowed = new Set([tip?.id]);
+  visibleRows = [];
+  data.commits.forEach((c, i) => {
+    if (tip && !allowed.has(c.hash)) return;
+    visibleRows.push(i);
+    if (tip) c.parents.forEach((h) => allowed.add(h));
+  });
+  const nodes = visibleRows.map((i) => data.commits[i]);
+  if (data.changes.length)
+    nodes.unshift({
+      hash: "WIP",
+      parents: data.head && (!tip || allowed.has(data.head)) ? [data.head] : [],
+    });
+  layout = graph(nodes);
 }
 function historyRows() {
   const h = $("#history");
   const width = Math.max(105, layout.width + 38);
   $("#center").style.setProperty("--lanes", width + "px");
   h.innerHTML =
-    `<button data-id="work" class="work ${!selected ? "active" : ""}"><div class="labels"></div><div class="lane">${query ? "" : layout.rows[0]}</div><b>// WIP</b>${icons.pencil}${data.changes.length}</button>` +
-    data.commits
-      .map((c, i) => {
+    (data.changes.length
+      ? `<button data-id="work" class="work ${!selected ? "active" : ""}"><div class="labels"></div><div class="lane">${query ? "" : layout.rows[0]}</div><b>// WIP</b>${icons.pencil}${data.changes.length}</button>`
+      : "") +
+    visibleRows
+      .map((i, index) => {
+        const c = data.commits[i];
         const refs = data.labels[c.hash] || [];
         if (
           query &&
@@ -312,49 +465,216 @@ function historyRows() {
           return "";
         const head = data.head === c.hash;
         const ref = refs.find((r) => r.name === data.branch) || refs[0];
+        const remote =
+          ref?.k === 0 &&
+          refs.find((r) => r.k === 1 && r.name.endsWith("/" + ref.name));
+        const extra = refs.length - 1 - Number(!!remote);
+        const lane = index + Number(!!data.changes.length);
+        const avatar = c.author
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((w) => Array.from(w)[0])
+          .join("")
+          .toUpperCase();
         const badge = ref
-          ? `<b class="k${ref.k}">${head ? icons.check : ""}<span>${esc(ref.name)}</span>${icons[["laptop", "cloud", "tag"][ref.k]]}</b>${refs.length > 1 ? "<em>+" + (refs.length - 1) + "</em>" : ""}`
+          ? `<b class="k${ref.k}">${head ? icons.check : ""}<span>${esc(ref.name)}</span>${icons[["laptop", "cloud", "tag"][ref.k]]}${remote ? icons.cloud : ""}</b>${extra > 0 ? "<em>+" + extra + "</em>" : ""}`
           : "";
-        return `<button data-id="row${i}" class="row ${selected === c.hash ? "active" : ""} ${head ? "head" : ""}" title="${esc([c.msg, c.author, new Date(c.time * 1000).toLocaleString(), ...refs.map((r) => r.name)].join(" · "))}"><div class="labels">${badge}</div><div class="lane">${query ? "" : layout.rows[i + 1]}</div><span>${esc(c.msg)}</span><small>${esc(c.author)}</small><time>${new Date(c.time * 1000).toLocaleDateString()}</time></button>`;
+        const marker =
+          badge && !query
+            ? `<div class="author-dot" style="left:${30 + layout.centers[lane]}px">${esc(avatar)}</div>`
+            : "";
+        return `<button data-id="row${i}" class="row ${selected === c.hash ? "active" : ""} ${head ? "head" : ""}" title="${esc([c.msg, c.author, new Date(c.time * 1000).toLocaleString(), ...refs.map((r) => r.name)].join(" · "))}"><div class="labels">${badge}</div><div class="lane">${query ? "" : layout.rows[lane]}${marker}</div>${reviewBadge(c.hash, esc)}<span>${esc(c.msg)}</span><small>${esc(c.author)}</small><time>${new Date(c.time * 1000).toLocaleDateString()}</time></button>`;
       })
       .join("") +
     (data.commits.length >= limit ? btn("more", "Load more", "plus") : "");
+  const badge = h.querySelector(".row.head .labels b.k0");
+  if (badge && data.branch) badge.draggable = true;
   h.scrollTop = offset;
   h.onscroll = () => (offset = h.scrollTop);
 }
 
-let files = [];
+function closeViewer() {
+  release($("#viewer"));
+  $("#side")?.removeAttribute("inert");
+  $("#detail")?.removeAttribute("inert");
+  viewing = null;
+  main.classList.remove("reviewing");
+  const viewer = $("#viewer");
+  if (viewer) {
+    viewer.hidden = true;
+    viewer.replaceChildren();
+    $("#center").hidden = false;
+    main.classList.toggle("collapsed", collapsed);
+  }
+  $("#detail .review-file")?.classList.remove("review-file");
+}
+async function openFile(file, mode, remotePatch) {
+  viewing = { file, mode, hash: selected, remotePatch };
+  await drawViewer();
+}
+async function drawViewer() {
+  const el = $("#viewer");
+  const { file, mode, hash } = viewing;
+  main.classList.add("reviewing");
+  main.classList.toggle("collapsed", !viewing.expanded);
+  $("#center").hidden = true;
+  el.hidden = false;
+  $("#detail .review-file")?.classList.remove("review-file");
+  const i = data.changes.findIndex((entry) => entry.file === file);
+  const button = hash
+    ? [...$("#detail").querySelectorAll("[data-id^=file]")].find(
+        (b) => b.title === file,
+      )
+    : $('[data-id="' + (mode === "cached" ? "cached" : "diff") + i + '"]');
+  button?.classList.add("review-file");
+  try {
+    await renderViewer({
+      remotePatch: viewing.remotePatch,
+      el,
+      file,
+      hash,
+      mode,
+      git,
+      task,
+      change,
+      ask,
+      esc,
+      btn,
+      icons,
+      close: closeViewer,
+      go,
+    });
+  } catch (e) {
+    closeViewer();
+    throw e;
+  }
+}
+async function go(hash) {
+  if (!data.commits.some((c) => c.hash === hash)) {
+    const count = await git("position", hash);
+    limit = Math.max(limit, Number(count));
+    await refresh();
+    if (!data.commits.some((c) => c.hash === hash))
+      throw "Commit not found in this history";
+  }
+  if (soloName && !visibleRows.some((i) => data.commits[i].hash === hash))
+    solo("");
+  query = $("#filter input").value = "";
+  await select(hash);
+  const index = data.commits.findIndex((c) => c.hash === hash);
+  $("[data-id=row" + index + "]")?.scrollIntoView({ block: "center" });
+}
+function pin(name) {
+  if (pinned.has(name)) pinned.delete(name);
+  else pinned.add(name);
+  localStorage.setItem("pins:" + path, JSON.stringify([...pinned]));
+  sidebar();
+}
+function solo(name) {
+  soloName = name === soloName ? "" : name;
+  buildLayout();
+  sidebar();
+  historyRows();
+}
+function menu(event, hash = selected, branch) {
+  if (!hash || dialog.open || editing($("#viewer"))) return;
+  event.preventDefault();
+  const locals = (data.labels[hash] || []).filter((r) => r.k === 0);
+  branch ??=
+    locals.find((r) => r.name === data.branch)?.name || locals[0]?.name || "";
+  showMenu({
+    x: event.clientX,
+    y: event.clientY,
+    hash,
+    branch,
+    data,
+    path,
+    git,
+    task,
+    change,
+    ask,
+    modal,
+    esc,
+    btn,
+    icons,
+    invoke,
+    go,
+    click,
+    pin,
+    solo,
+    rebase: (hash, title) =>
+      interactiveRebase({ hash, title, data, git, change, esc, icons, ask }),
+  });
+}
+let dragged, highlight;
+function clearDrag() {
+  highlight?.classList.remove("drop-target");
+  highlight = dragged = null;
+}
+const workspace = $("main");
+workspace.ondragstart = (e) => {
+  if (busy || !e.target.closest("[draggable=true]") || !data.branch) return;
+  dragged = data;
+  e.dataTransfer.setData("text/plain", data.branch);
+  e.dataTransfer.effectAllowed = "move";
+};
+workspace.ondragend = clearDrag;
+workspace.ondragover = (e) => {
+  if (!dragged || dragged !== data) return;
+  const target = e.target.closest(
+    ".row:not(.head), #refs button[data-id^=ref]",
+  );
+  if (target !== highlight) {
+    highlight?.classList.remove("drop-target");
+    highlight = target;
+    target?.classList.add("drop-target");
+  }
+  if (target) e.preventDefault();
+};
+workspace.ondrop = (e) => {
+  const valid = dragged && dragged === data && highlight?.contains(e.target);
+  clearDrag();
+  if (valid) {
+    e.preventDefault();
+    openTargetMenu(e);
+  }
+};
+document.addEventListener("contextmenu", openTargetMenu);
+function openTargetMenu(event) {
+  const id = event.target.closest("button")?.dataset.id || "";
+  if (/^row\d+$/.test(id)) menu(event, data.commits[Number(id.slice(3))].hash);
+  const ref = id.match(/^ref(\d)-(\d+)$/);
+  if (ref) {
+    const { id: hash, name } = data.groups[ref[1]][ref[2]];
+    menu(event, hash, ref[1] === "0" ? name : "");
+  }
+}
 async function detail() {
   const el = $("#detail");
-  if (selected) {
-    const [body, list] = await Promise.all([
-      git("show", selected),
-      git("files", selected),
-    ]);
-    files = split(list);
-    const c = data.commits.find((c) => c.hash === selected);
-    const [email, description] = body.split("\0");
-    el.innerHTML =
-      btn("work", "Volver a cambios", "files", "", "wide") +
-      `<div class="info"><code title="${selected}">${selected.slice(0, 10)}</code>
-      <h2>${esc(c.msg)}</h2><b>${esc(c.author)}</b>
-      <div>${esc(email)}</div><time>${new Date(c.time * 1000).toLocaleString("es")}</time>
-      <input aria-label="SHA completo" readonly value="${selected}">
-      <pre>${esc(description?.trim())}</pre></div><section>` +
-      btn("tag", "Tag", "tag") +
-      btn("cherry", "Cherry-pick", "cherry") +
-      btn("revert", "Revert", "rotate-ccw") +
-      "</section><h3>Archivos · " +
-      files.length +
-      "</h3>" +
-      files
-        .map((f, i) => btn("file" + i, f, "file-code-2", f, "wide"))
-        .join("");
+  if (selected)
+    return renderInspector({
+      el,
+      hash: selected,
+      data,
+      git,
+      task,
+      esc,
+      btn,
+      icons,
+      go,
+      openFile,
+      menu,
+    });
+  if (!data.changes.length && !data.operation) {
+    el.innerHTML = "";
     return;
   }
   renderWork({ el, data, path, btn, esc, icons, git, change, ask, task });
 }
 async function select(id) {
+  closeViewer();
+  follow = !id;
   selected = id;
   bar();
   historyRows();
@@ -366,17 +686,34 @@ async function change(op, ...args) {
   try {
     result = await git(op, ...args);
   } catch (e) {
+    if (
+      op === "replay" ||
+      op === "m:rebase" ||
+      op === "m:merge" ||
+      op === "m:cherry" ||
+      op === "m:revert"
+    ) {
+      follow = true;
+      selected = "";
+      closeViewer();
+    }
     await refresh();
     throw e;
   }
 
+  follow = true;
   selected = "";
   await refresh();
   $("footer").insertAdjacentHTML("beforeend", "<i></i>✓ " + esc(op));
 }
 async function click(id) {
+  if (editing($("#viewer"))) throw "Save or cancel the current edit first.";
   const n = Number(id.match(/\d+$/)?.[0]);
   if (id === "home") return home();
+  if (id === "requests") {
+    if (main.classList.contains("collapsed")) await click("collapse");
+    return showReviews();
+  }
   if (id.startsWith("tab")) return open(tabs[n]);
   if (id.startsWith("recent")) return open(recent[n]);
   if (id.startsWith("del")) {
@@ -452,6 +789,11 @@ async function click(id) {
   if (!path) return;
   if (id === "terminal") return invoke("terminal", { path });
   if (id === "actions") {
+    if (selected)
+      return menu(
+        { clientX: innerWidth - 60, clientY: 100, preventDefault() {} },
+        selected,
+      );
     const choice = await modal(
       "Actions",
       '<select id="choice">' +
@@ -493,7 +835,13 @@ async function click(id) {
     bar();
     return;
   }
+  if (id === "clearSolo") return solo("");
   if (id === "collapse") {
+    if (viewing) {
+      viewing.expanded = !viewing.expanded;
+      main.classList.toggle("collapsed", !viewing.expanded);
+      return;
+    }
     collapsed = !collapsed;
     main.classList.toggle("collapsed", collapsed);
     $("[data-id=collapse]").innerHTML =
@@ -501,13 +849,14 @@ async function click(id) {
     return;
   }
   if (id === "branches" || id === "list") {
-    if (collapsed) await click("collapse");
+    if (main.classList.contains("collapsed")) await click("collapse");
     $("#refs details").open = id === "branches" || !$("#refs details").open;
     $(".refsearch input").focus();
     return;
   }
   if (id === "refresh") return refresh();
   if (id === "find") {
+    closeViewer();
     $("#filter").hidden = false;
     return $("#filter input").focus();
   }
@@ -522,12 +871,22 @@ async function click(id) {
     return refresh();
   }
   if (id === "work") return select("");
+  if (id === "finish" || id === "abort") {
+    const detail =
+      id === "abort"
+        ? "Discard conflict resolution edits and return to the previous state?"
+        : "Continue with the staged resolution?";
+    if (await ask(data.operation, detail, "Continue"))
+      await change(id, data.operation, data.head);
+    return;
+  }
   if (id.startsWith("row")) return select(data.commits[n].hash);
   if (id.startsWith("ref")) {
     const k = Number(id[3]),
       { name, id: hash } = data.groups[k][n];
     const index = data.commits.findIndex((c) => c.hash === hash);
     if (index >= 0) {
+      if (soloName) solo("");
       query = "";
       $("#filter input").value = "";
       await select(hash);
@@ -596,37 +955,11 @@ async function click(id) {
   }
   if (id === "fetch") return change(id);
   const op = id.replace(/\d+$/, "");
-  const file = op === "file" ? files[n] : data.changes[n].file;
+  if (!["stage", "unstage", "diff", "cached"].includes(op)) return;
+  const { file, code, conflict } = data.changes[n];
+  if (conflict) return openFile(file, "conflict");
   if (["stage", "unstage"].includes(op)) return change(op, file);
-  const patch =
-    op === "file"
-      ? await git("patch", selected, file)
-      : await git(
-          op === "diff" && data.changes[n].code === "??" ? "untracked" : op,
-          file,
-        );
-  modal(
-    file,
-    '<pre class="patch">' +
-      patch
-        .split("\n")
-        .map(
-          (l) =>
-            '<div class="' +
-            (l.startsWith("+")
-              ? "add"
-              : l.startsWith("-")
-                ? "remove"
-                : l.startsWith("@@")
-                  ? "hunk"
-                  : "") +
-            '">' +
-            esc(l) +
-            "</div>",
-        )
-        .join("") +
-      "</pre>",
-  );
+  return openFile(file, code === "??" ? "untracked" : op);
 }
 document.onclick = (e) => {
   const id = e.target.closest("button")?.dataset.id;
@@ -634,6 +967,18 @@ document.onclick = (e) => {
   else if (id) task(() => click(id));
 };
 document.onkeydown = (e) => {
+  if (
+    e.key === "Escape" &&
+    viewing &&
+    !busy &&
+    !dialog.open &&
+    !$("#contextMenu") &&
+    !e.defaultPrevented
+  ) {
+    if (editing($("#viewer"))) $("#viewer [data-view=cancel]")?.click();
+    else closeViewer();
+    return;
+  }
   if (dialog.open || (e.key === "Enter" && !e.target.closest(".wk-editor")))
     return;
   if ((e.ctrlKey || e.metaKey) && ["o", "f", "r", "Enter"].includes(e.key)) {

@@ -1,5 +1,13 @@
 use std::path::{Component, Path};
 use std::process::{Command, Stdio};
+#[path = "inspector.rs"]
+mod inspector;
+#[path = "menu.rs"]
+mod menu;
+#[path = "rebase.rs"]
+pub(crate) mod rebase;
+#[path = "viewer.rs"]
+mod viewer;
 
 type GitResult = Result<String, String>;
 
@@ -75,6 +83,24 @@ fn append_metadata(out: &mut String, path: &Path) {
     }
 }
 
+fn operation(meta: &Path) -> &'static str {
+    for (file, name) in [
+        ("rebase-merge", "rebase"),
+        ("rebase-apply/rebasing", "rebase"),
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ] {
+        if meta.join(file).exists() {
+            return name;
+        }
+    }
+    ""
+}
+fn current_op(dir: &Path) -> GitResult {
+    let meta = git(dir, &["rev-parse", "--absolute-git-dir"], None)?;
+    Ok(operation(Path::new(meta.trim_end_matches(['\r', '\n']))).into())
+}
 fn watch(dir: &Path) -> GitResult {
     // Avoid refreshing the index on disk while polling it.
     let status = git(
@@ -106,6 +132,7 @@ fn watch(dir: &Path) -> GitResult {
         dir.join(path.trim_end_matches('\n'))
     };
     append_metadata(&mut fingerprint, &index);
+    fingerprint.push_str(operation(index.parent().unwrap_or(dir)));
 
     // Porcelain v2 has fixed fields followed by a path that may contain spaces.
     let mut records = status.split('\0');
@@ -142,6 +169,10 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
         Ok(())
     };
     match (op, args.as_slice()) {
+        ("plan"|"replay",_)=>rebase::run(dir,op,&args),
+        _ if op.starts_with("v:") => viewer::run(dir,op,&args),
+        _ if op.starts_with("m:") => menu::run(dir,op,&args),
+        _ if op.starts_with("i:") => inspector::run(dir,op,&args),
         ("root", []) => exec(&["rev-parse", "--show-toplevel"]),
         ("init", []) => git(Path::new("."), &["init", "--", path], None),
         ("clone", [source]) => {
@@ -155,6 +186,12 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
         }
         ("branch", []) => exec(&["branch", "--show-current"]),
         ("head", []) => git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], Some(1)),
+        ("position",[id]) => {
+            hash(id)?;
+            let mut cmd=vec!["rev-list","--all","--topo-order"];
+            if !git(dir,&["rev-parse","--verify","--quiet","HEAD"],Some(1))?.is_empty(){cmd.push("HEAD");}
+            exec(&cmd)?.lines().position(|h| h==*id).map(|n|(n+1).to_string()).ok_or_else(||"Commit unavailable".to_string())
+        }
         ("refs", []) => exec(&["for-each-ref", "--format=%(refname)%09%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)"]),
         ("log", [] | [_]) => {
             let mut cmd = vec!["log", "--all", "--topo-order", "--no-decorate", "--no-show-signature", "--format=%H%x00%P%x00%an%x00%at%x00%s"];
@@ -173,6 +210,20 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
         }
         ("status", []) => exec(&["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
         ("watch", []) => watch(dir),
+        ("operation",[])=>current_op(dir),
+        ("finish"|"abort",[expected,head])=>{
+            let active=current_op(dir)?;
+            if active.is_empty() || active!=*expected || exec(&["rev-parse","HEAD"])?.trim()!=*head {
+                return Err("Operation changed. Refresh first.".into())
+            }
+            if op=="finish" && !exec(&["ls-files","--unmerged","-z"])?.is_empty(){
+                return Err("Resolve and stage conflicted files before continuing.".into())
+            }
+            if op=="finish"&&active=="rebase"{
+                if let Some(output)=rebase::resume(dir)?{return Ok(output)}
+            }
+            exec(&["-c","core.editor=true",&active,if op=="finish"{"--continue"}else{"--abort"}])
+        }
         ("identity", []) => exec(&["var", "GIT_AUTHOR_IDENT"]),
         ("undo" | "redo", [branch,old,new]) => {
             name("heads",branch)?;
@@ -317,6 +368,72 @@ mod tests {
             self.ok("commit", &[f]);
             self.ok("head", &[]).trim().to_owned()
         }
+    }
+
+    #[test]
+    fn review_hunks_preserve_unselected_edits() {
+        let r = Repo::new();
+        let f = "file name";
+        let lines = (1..=22).map(|n| format!("Line {n}\n")).collect::<String>();
+        let write = |s: &str| fs::write(r.0.join(f), s).unwrap();
+        write(&lines);
+        r.ok("stage", &[f]);
+        r.ok("commit", &["initial"]);
+        let edits = lines
+            .replace("Line 2\n", "Two\n")
+            .replace("Line 21\n", "Twenty-one\n");
+        write(&edits);
+        let diff = r.ok("v:diff", &[f, "diff", ""]);
+        assert_eq!(diff.matches("\n@@ -").count(), 2);
+        r.ok("v:stage", &[f, "diff", "1", &diff]);
+        assert!(r.call("v:stage", &[f, "diff", "0", &diff]).is_err());
+        let staged = r.ok("v:diff", &[f, "cached", ""]);
+        assert!(staged.contains("+Twenty-one") && !staged.contains("+Two"));
+        r.ok("v:unstage", &[f, "cached", "0", &staged]);
+        r.ok("v:revert", &[f, "diff", "0", &diff]);
+        assert_eq!(
+            fs::read_to_string(r.0.join(f)).unwrap(),
+            lines.replace("Line 21\n", "Twenty-one\n")
+        );
+        r.ok("stage", &[f]);
+        r.ok("commit", &["edit"]);
+        let head = r.ok("head", &[]);
+        let patch = r.ok("v:diff", &[f, "patch", head.trim()]);
+        r.ok("v:revert", &[f, "patch", head.trim(), "0", &patch]);
+        assert_eq!(fs::read_to_string(r.0.join(f)).unwrap(), lines);
+        assert!(r
+            .call("v:revert", &[f, "patch", head.trim(), "0", &patch])
+            .is_err());
+        assert!(r.call("v:save", &[f, "obsolete", "new"]).is_err());
+        assert!(r.call("v:save", &[".git/config", "", "bad"]).is_err());
+        r.ok("v:save", &[f, &lines, "new"]);
+        assert_eq!(r.ok("v:file", &[f, "diff", ""]), "new");
+    }
+
+    #[test]
+    fn menu_targets_clicked_revision_and_rejects_stale_head() {
+        let r = Repo::new();
+        let first = r.commit("a");
+        let last = r.commit("b");
+        r.ok("m:annotate", &[&first, "", &last, "main", "v1", "release"]);
+        assert_eq!(
+            git(&r.0, &["rev-parse", "v1^{}"], None).unwrap().trim(),
+            first
+        );
+        r.ok("m:create", &[&first, "", &last, "main", "topic"]);
+        assert_eq!(r.ok("head", &[]).trim(), first);
+        assert!(r
+            .call("m:reword", &[&last, "main", &last, "main", "changed"])
+            .is_err());
+        r.ok("m:rename", &[&first, "topic", &first, "topic", "new-topic"]);
+        r.ok("m:checkout", &[&last, "main", &first, "new-topic"]);
+        r.ok("m:delete", &[&first, "new-topic", &last, "main"]);
+        assert_eq!(r.ok("branch", &[]).trim(), "main");
+        assert!(r
+            .call("m:reset", &[&first, "", &last, "main", "hard"])
+            .is_err());
+        r.ok("m:reset", &[&first, "", &last, "main", "soft"]);
+        assert_eq!(r.ok("status", &[]), "A  b\0");
     }
 
     #[test]

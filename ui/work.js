@@ -69,7 +69,12 @@ export function renderWork({
     state.amend = null;
   const message = state.amend || state.normal;
   const groups = [[], []];
-  changes.forEach(({ code, file }, i) => {
+  const unresolved = changes.filter((c) => c.conflict);
+  changes.forEach(({ code, file, conflict }, i) => {
+    if (conflict) {
+      groups[0].push({ file, i, status: "!" });
+      return;
+    }
     if (code[1] !== " ") groups[0].push({ file, i, status: code[1] });
     if (code[0] !== " " && code[0] !== "?")
       groups[1].push({ file, i, status: code[0] });
@@ -88,6 +93,7 @@ export function renderWork({
   const count = changes.length;
   root.innerHTML = `
     <div class="wk-count">${count} file change${count === 1 ? "" : "s"} on <span>${esc(branch || "HEAD")}</span></div>
+    ${data.operation ? `<section class="operation">${esc(data.operation)}${btn("abort", "Abort")}${unresolved.length ? unresolved.length + " conflicts" : btn("finish", "Continue")}</section>` : ""}
     <div class="wk-tools">
       <button data-action="sort" title="Reverse sort order" aria-label="Reverse sort order"></button>
       <button data-action="path">☰ Path</button><button data-action="tree">${icons["git-fork"]}Tree</button>
@@ -107,6 +113,12 @@ export function renderWork({
   const summary = find("[name=summary]");
   const description = find("textarea");
   const submit = find(".wk-submit");
+  if (data.operation) {
+    for (const part of root.querySelectorAll(
+      ".wk-tab,.wk-editor,.wk-options,.wk-submit,:scope>label",
+    ))
+      part.hidden = true;
+  }
   const panel = { state, root, message, submit: commit, top: 0, left: 0 };
   current = panel;
   summary.value = message.summary;
@@ -116,7 +128,10 @@ export function renderWork({
     find("output").textContent = remaining;
     find("output").classList.toggle("over", remaining < 0);
     submit.disabled =
-      !message.summary.trim() || (!state.amend && !groups[1].length);
+      !!data.operation ||
+      !!unresolved.length ||
+      !message.summary.trim() ||
+      (!state.amend && !groups[1].length);
     submit.querySelector("span").textContent = !message.summary.trim()
       ? "Type a Message to Commit"
       : state.amend
@@ -141,7 +156,7 @@ export function renderWork({
         return `<div class="wk-area ${open ? "expanded" : ""}">
         <div class="wk-heading"><button data-action="toggle" data-index="${i}" aria-expanded="${open}">
         ${icons["chevron-down"]}${i ? "Staged" : "Unstaged"} Files (${entries.length})</button>
-        ${entries.length ? `<button class="wk-all" data-action="${i ? "unstageAll" : "stageAll"}">${all} All Changes</button>` : ""}</div>
+        ${entries.length && !unresolved.length ? `<button class="wk-all" data-action="${i ? "unstageAll" : "stageAll"}">${all} All Changes</button>` : ""}</div>
         <div class="wk-list" ${open ? "" : "hidden"}>${open ? fileRows(entries, i, state, { btn, esc, icons }) : ""}</div></div>`;
       })
       .join("");
