@@ -62,6 +62,8 @@ export function showMenu({
   rebase,
 }) {
   dismiss?.();
+  x = Number.isFinite(x) ? x : 12;
+  y = Number.isFinite(y) ? y : 12;
   const root = document.createElement("div");
   root.id = "contextMenu";
   root.setAttribute("role", "menu");
@@ -76,7 +78,43 @@ export function showMenu({
   const confirm = async (label, detail, op, ...args) => {
     if (await ask(label, detail, "Continue")) await mutate(op, ...args);
   };
+  let child, opener, hoverTimer;
+  const flies = new Map();
+  const zoomFactor = () => Number(document.body.style.zoom) || 1;
+  function closeChild(focus = false) {
+    clearTimeout(hoverTimer);
+    child?.remove();
+    opener?.setAttribute("aria-expanded", "false");
+    if (focus) opener?.focus({ preventScroll: true });
+    child = opener = null;
+  }
+  function placeChild() {
+    if (!child || !opener) return;
+    const bounds = opener.getBoundingClientRect(), parent = root.getBoundingClientRect();
+    if (bounds.bottom <= parent.top || bounds.top >= parent.bottom) return closeChild();
+    const s = zoomFactor(), rect = child.getBoundingClientRect();
+    const right = parent.right - 1;
+    const left = parent.left - rect.width + 1;
+    const x = right + rect.width <= innerWidth - 6 ? right : left;
+    child.style.left = Math.max(6, Math.min(x, innerWidth - rect.width - 6)) / s + "px";
+    child.style.top = Math.max(6, Math.min(bounds.top, innerHeight - rect.height - 6)) / s + "px";
+  }
+  function openChild(button, focus = false) {
+    clearTimeout(hoverTimer);
+    const panel = flies.get(button);
+    if (!panel) return;
+    if (button !== opener) {
+      closeChild();
+      opener = button;
+      child = panel;
+      opener.setAttribute("aria-expanded", "true");
+      document.body.append(child);
+      placeChild();
+    }
+    if (focus) child.querySelector("button:enabled")?.focus({ preventScroll: true });
+  }
   const close = () => {
+    closeChild();
     root.remove();
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("keydown", keys, true);
@@ -85,57 +123,71 @@ export function showMenu({
     dismiss = null;
   };
   dismiss = close;
-  const outside = (e) => {
-    if (!root.contains(e.target)) close();
+  const outside = (event) => {
+    if (!root.contains(event.target) && !child?.contains(event.target)) close();
   };
-  const keys = (e) => {
-    if (e.key === "Escape" || e.key === "Tab") {
-      close();
+  const keys = (event) => {
+    const active = document.activeElement;
+    const inside = child?.contains(active);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (child) closeChild(true);
+      else close();
       return;
     }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
-      if (e.ctrlKey || e.metaKey) close();
+    if (event.key === "Tab") { close(); return; }
+    if (event.key === "ArrowLeft" && child) { event.preventDefault(); closeChild(true); return; }
+    if (event.key === "ArrowRight" && flies.has(active)) { event.preventDefault(); openChild(active, true); return; }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      if (event.ctrlKey || event.metaKey) close();
       return;
     }
-    e.preventDefault();
-    const items = [...root.querySelectorAll("button:enabled")].filter(
-      (b) => b.offsetHeight,
-    );
-    const i = items.indexOf(document.activeElement);
-    items[
-      e.key === "Home"
-        ? 0
-        : e.key === "End"
-          ? items.length - 1
-          : (i + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length
-    ].focus();
+    event.preventDefault();
+    const items = [...(inside ? child : root).querySelectorAll(":scope > button:enabled")];
+    if (!items.length) return;
+    const i = items.indexOf(active);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+      (i + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+    if (!inside && items[next] !== opener) closeChild();
+    items[next].focus();
   };
   function item(label, run, enabled = true, parent = root) {
     const b = document.createElement("button");
     b.type = "button";
     b.setAttribute("role", "menuitem");
+    b.setAttribute("aria-label", label);
     b.textContent = b.title = label;
     b.disabled = !enabled;
-    b.onclick = () => {
-      close();
-      task(run);
+    b.onclick = () => { close(); task(run); };
+    if (parent === root) b.onpointerenter = () => {
+      if (flies.has(b)) openChild(b);
+      else if (child) {
+        clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(closeChild, 130);
+      }
     };
     parent.append(b);
     return b;
   }
-  function options(label, choices) {
+  function options(label, choices, singleLabel = "") {
+    if (choices.length === 1 && singleLabel) return item(singleLabel, choices[0][1]);
     const b = item(label);
     const panel = document.createElement("div");
-    panel.hidden = true;
+    panel.className = "context-submenu";
+    panel.id = "subOptions" + flies.size;
+    panel.setAttribute("role", "menu");
+    panel.setAttribute("aria-label", label);
+    b.setAttribute("aria-haspopup", "menu");
+    b.setAttribute("aria-controls", panel.id);
     b.setAttribute("aria-expanded", "false");
-    b.onclick = () => {
-      panel.hidden = !panel.hidden;
-      b.setAttribute("aria-expanded", String(!panel.hidden));
-      if (!panel.hidden) panel.scrollIntoView({ block: "nearest" });
-    };
-    root.append(panel);
-    for (const [text, fn] of choices) item(text, fn, true, panel);
+    b.onclick = () => openChild(b, true);
+    for (const [text, fn, enabled = true] of choices) item(text, fn, enabled, panel);
+    panel.onpointerenter = () => clearTimeout(hoverTimer);
+    panel.oncontextmenu = (event) => { event.preventDefault(); event.stopPropagation(); };
+    flies.set(b, panel);
   }
+  root.addEventListener("scroll", placeChild);
   const line = () => root.append(document.createElement("hr"));
   const remotes = data.remotes;
   const preferred = remotes.includes("origin") ? "origin" : remotes[0];
@@ -179,18 +231,26 @@ export function showMenu({
     line();
   }
   const sources = branch && branch !== current;
+  const localChoices = data.groups[0].filter(ref => ref.id === hash && ref.name !== current);
+  const pickedLocal = data.groups[0].find(ref => ref.name === branch);
+  const remoteChoices = tracking.filter(ref => ref.id === hash ||
+    "refs/remotes/" + ref.name === pickedLocal?.upstream);
+  const remoteLocalName = (ref) => {
+    const remote = remotes.filter(r => ref.name.startsWith(r + "/")).sort((a, b) => b.length - a.length)[0];
+    const base = remote ? ref.name.slice(remote.length + 1) : ref.name;
+    return data.groups[0].some(r => r.name === base) ? base + "-tracking" : base;
+  };
+  const remoteCheckout = ref => async () => {
+    const name = await ask("Checkout " + ref.name,
+      "Create a local tracking branch. Existing branches are not moved.", "Checkout", remoteLocalName(ref));
+    if (name) await mutate("checkoutRemote", ref.name, ref.id, name);
+  };
   const checkout = [
-    [
-      "Detached HEAD · " + short,
-      () => confirm("Checkout", "Detach HEAD at " + short + "?", "detach"),
-    ],
+    ...localChoices.map(({name}) => [name, () => change("m:checkout", hash, name, head, current)]),
+    ...remoteChoices.map(ref => [ref.name, remoteCheckout(ref)]),
+    ["This commit (detached HEAD)", () => confirm("Checkout", "Detach HEAD at " + short + "?", "detach")],
   ];
-  if (sources)
-    checkout.unshift([
-      branch,
-      () => confirm("Checkout", "Switch to " + branch + "?", "checkout"),
-    ]);
-  options("Checkout", checkout);
+  options("Checkout", checkout, "Checkout this commit");
   if (current && hash !== head)
     item("Interactive Rebase " + current + " onto " + title, () =>
       rebase(hash, title),
@@ -208,20 +268,24 @@ export function showMenu({
       confirm("Merge", title + " → " + destination, "merge"),
     );
   line();
-  const worktree = async (source) => {
+  const worktree = async (name = "") => {
     const folder = await invoke("folder");
-    if (folder)
-      await confirm(
-        "Create worktree",
-        (source === "branch" ? branch : "Detached " + short) + " → " + folder,
-        "worktree",
-        folder,
-        source,
-      );
+    if (folder && await ask("Create worktree", (name || "Detached " + short) + " → " + folder, "Create")) {
+      await change("m:worktree", hash, name, head, current, folder, name ? "branch" : "detach");
+    }
   };
-  const trees = [["Detached HEAD · " + short, () => worktree("detach")]];
-  if (sources) trees.unshift([branch, () => worktree("branch")]);
-  options("Create worktree from", trees);
+  const remoteTree = ref => async () => {
+    const folder = await invoke("folder");
+    if (!folder) return;
+    const name = await ask("Worktree from " + ref.name,
+      "Create a new local tracking branch in " + folder, "Create", remoteLocalName(ref));
+    if (name) await mutate("worktreeRemote", folder, ref.name, ref.id, name);
+  };
+  options("Create worktree from", [
+    ...localChoices.map(({name}) => [name, () => worktree(name)]),
+    ...remoteChoices.map(ref => [ref.name, remoteTree(ref)]),
+    ["This commit (detached HEAD)", () => worktree()],
+  ], "Create worktree from this commit");
   line();
   item("Create branch here", async () => {
     const name = await ask(
@@ -235,27 +299,20 @@ export function showMenu({
   if (current)
     options(
       "Reset " + current + " to this commit",
-      ["soft", "mixed"].map((mode) => {
-        const label =
-          mode === "soft"
-            ? "Soft · keep changes staged"
-            : "Mixed · unstage changes";
-        return [
-          label,
-          () =>
-            confirm(
-              "Reset " + current,
-              head.slice(0, 8) +
-                " → " +
-                short +
-                ". " +
-                label +
-                ". Files stay intact.",
-              "reset",
-              mode,
-            ),
-        ];
-      }),
+      [
+        ["Soft · keep index and working files", () =>
+          confirm("Reset " + current, head.slice(0, 8) + " → " + short + ". Staged and unstaged changes stay intact.", "reset", "soft")],
+        ["Mixed · reset index, keep working files", () =>
+          confirm("Reset " + current, head.slice(0, 8) + " → " + short + ". Changes will be unstaged.", "reset", "mixed")],
+        ["Hard · discard tracked changes", async () => {
+          const stamp = await git("watch");
+          if ((await ask("Hard reset " + current + "?",
+            "Move to " + short + " and discard staged and unstaged tracked changes. Type " + current + " to confirm.",
+            "Discard tracked changes", "")) !== current) return;
+          if (stamp !== await git("watch")) throw Error("Repository changed. Reopen the menu.");
+          await mutate("reset", "hard", current);
+        }],
+      ],
     );
   const tip = hash === head && !!current;
   item(
@@ -380,8 +437,9 @@ export function showMenu({
   });
   if (branch) {
     line();
-    item("Pin to Left", () => pin(branch));
-    item("Solo", () => solo(branch));
+    const refs = data.groups[0].filter(ref => ref.id === hash);
+    options("Pin to Left", refs.map(ref => [ref.name, () => pin(ref.name)]), "Pin to Left");
+    options("Solo", refs.map(ref => [ref.name, () => solo(ref.name)]), "Solo");
   }
   line();
   for (const annotated of [false, true]) {
@@ -420,5 +478,5 @@ export function showMenu({
   document.addEventListener("keydown", keys, true);
   window.addEventListener("resize", close);
   window.addEventListener("blur", close);
-  root.querySelector("button:enabled").focus({ preventScroll: true });
+  root.querySelector("button:enabled")?.focus({ preventScroll: true });
 }

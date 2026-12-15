@@ -235,6 +235,29 @@ impl Project {
 }
 
 #[tauri::command]
+pub async fn open_compare(
+    path: String, remote: String, source: String, target: String,
+) -> Result<(), String> {
+    // Resolve through the repository, not a URL supplied by the webview.
+    if [&source, &target].iter().any(|s| s.is_empty() || s.len() > 1024 || s.chars().any(char::is_control)) {
+        return Err("Invalid comparison branch.".into());
+    }
+    let raw = tauri::async_runtime::spawn_blocking(move || crate::git::run(&path, "m:url", &[remote]))
+        .await.map_err(|e| e.to_string())??;
+    let project = Project::parse(&raw)?;
+    let mut url = reqwest::Url::parse(&project.web("requests", 0)?).map_err(|e| e.to_string())?;
+    if project.lab {
+        url.query_pairs_mut().append_pair("merge_request[source_branch]", &source)
+            .append_pair("merge_request[target_branch]", &target);
+    } else {
+        url.path_segments_mut().map_err(|_| "Invalid compare URL")?
+            .push(&format!("{target}...{source}"));
+        url.query_pairs_mut().append_pair("expand", "1");
+    }
+    open::that_detached(url.as_str()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn reviews(
     path: String,
     remote: String,

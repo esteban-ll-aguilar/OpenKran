@@ -77,3 +77,34 @@
 #pullOptions [role=menuitemradio]::before { content: "◯"; margin-right: 12px; }
 #pullOptions [aria-checked=true] { background: #45624e; }
 #pullOptions [aria-checked=true]::before { content: "⦿"; }
+#branchPopover {
+  position: fixed; z-index: 1001; width: min(305px, calc(100vw - 20px)); max-height: 62vh;
+  overflow: auto; padding: 8px; border: 1px solid #535b65; border-radius: 6px;
+  background: #343941; box-shadow: 0 6px 22px #0009;
+}
+#branchPopover.merge-target { width: min(470px, calc(100vw - 20px)); }
+#branchPopover h3, #branchPopover p { margin: 5px 7px 10px; }
+#branchPopover h3[data-result=clean], #branchPopover h3[data-result=included] { color: #a2dd9c; }
+#branchPopover h3[data-result=conflict] { color: #ffac9f; }
+#branchPopover > input { margin-bottom: 5px; }
+#branchPopover button { display: block; text-align: left; width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#branchPopover [aria-current=true] { background: #42634c; }
+.repo [data-id=mergeTarget] { padding: 6px; }
+.repo [data-id=mergeTarget] svg { width: 20px; height: 20px; }
+#contextMenu > button[aria-expanded="true"] {
+  background: #337edb; color: white;
+}
+#contextMenu > button[aria-expanded="true"]::after { transform: none; color: inherit; }
+.context-submenu {
+  position: fixed; z-index: 1002; width: max-content;
+  min-width: 138px; max-width: min(370px, calc(100vw - 12px)); max-height: calc(100vh - 12px);
+  overflow: auto; padding: 8px 0; border-radius: .7em;
+  background: #fff; color: #303638; color-scheme: light;
+  font: clamp(14px, .78vw, 20px) system-ui;
+  box-shadow: 0 8px 28px #0005, 0 1px 4px #0003;
+}
+.context-submenu > button {
+  display: block; width: 100%; padding: .34em 1.05em; line-height: 1.4;
+  border-radius: 0; text-align: left; overflow-wrap: anywhere;
+}
+.context-submenu > button:is(:hover, :focus-visible):enabled { background: #e2edfc; color: #142e54; outline: none; }

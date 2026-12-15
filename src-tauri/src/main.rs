@@ -78,6 +78,7 @@ fn main() {
             choose_patch,
             export_patch,
             reviews::reviews,
+            reviews::open_compare,
             monitor::dirty
         ])
         .run(tauri::generate_context!())
