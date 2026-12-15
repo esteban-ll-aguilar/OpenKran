@@ -192,7 +192,7 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
             if !git(dir,&["rev-parse","--verify","--quiet","HEAD"],Some(1))?.is_empty(){cmd.push("HEAD");}
             exec(&cmd)?.lines().position(|h| h==*id).map(|n|(n+1).to_string()).ok_or_else(||"Commit unavailable".to_string())
         }
-        ("refs", []) => exec(&["for-each-ref", "--format=%(refname)%09%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)"]),
+        ("refs", []) => exec(&["for-each-ref", "--format=%(refname)%09%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)%09%(upstream)%09%(upstream:track)%09%(symref)"]),
         ("log", [] | [_]) => {
             let mut cmd = vec!["log", "--all", "--topo-order", "--no-decorate", "--no-show-signature", "--format=%H%x00%P%x00%an%x00%at%x00%s"];
             let count;
@@ -606,8 +606,8 @@ mod tests {
         r.ok("tag", &["v1", &base]);
         r.setup(&["tag", "-a", "annotated", "-m", "tag", &topic]);
         let refs = r.ok("refs", &[]);
-        assert!(refs.contains(&format!("refs/tags/v1\t{base}\n")));
-        assert!(refs.contains(&format!("refs/tags/annotated\t{topic}\n")));
+        assert!(refs.contains(&format!("refs/tags/v1\t{base}\t\t\t\n")));
+        assert!(refs.contains(&format!("refs/tags/annotated\t{topic}\t\t\t\n")));
         r.setup(&["switch", "--detach", &base]);
         let detached = r.commit("isolated");
         assert!(r.ok("log", &[]).contains(&detached));

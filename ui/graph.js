@@ -16,7 +16,7 @@ function line(lane, start, end) {
 }
 
 function curve(from, to, stroke) {
-  return `<path stroke="${stroke}" d="M${x(from)} 17C${x(from)} 26 ${x(to)} 25 ${x(to)} 34"/>`;
+  return `<path stroke="${stroke}" d="M${x(from)} 17C${x(from)} 29 ${x(to)} 21 ${x(to)} 34"/>`;
 }
 
 function node(lane, merge) {
@@ -52,7 +52,7 @@ export function graph(commits) {
         : curve(current, lane, color(existing >= 0 ? current : lane));
     });
     if (lanes[current] === hash) lanes[current] = null;
-    return `<g fill="none" stroke-width="2.5">${paths}</g>${node(current, targets.length > 1)}`;
+    return `<g fill="none" stroke-width="2.2" stroke-linecap="round">${paths}</g>${node(current, targets.length > 1)}`;
   });
 
   const width = Math.max(70, x(lanes.length - 1) + 14);

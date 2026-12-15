@@ -113,6 +113,54 @@ try {
     "-m",
     "Integrar el grafo de commits",
   );
+  const topic = git("rev-parse", "feature/graph").toString().trim();
+  const trackBase = git("rev-parse", topic + "^").toString().trim();
+  git("update-ref", "refs/remotes/origin/main", trackBase);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  git("branch", "--set-upstream-to=origin/main", "main");
+  git("branch", "peer", topic);
+  await page.keyboard.press("Control+r");
+  await page.locator(".ref-select", {hasText: "main"}).filter({hasText: "↑"}).waitFor();
+  await page.locator(".ref-select", {hasText: "feature/graph"}).click();
+  await page.locator(".row.active", {hasText: "Dibujar ramas y etiquetas"}).waitFor();
+  const readBranch = () => git("branch", "--show-current").toString().trim();
+  if (readBranch() !== "main" || await page.locator("dialog[open]").count())
+    throw Error("Single click mutated branch or opened a dialog");
+  const peerRow = page.locator(".row.active");
+  if (await peerRow.locator(".labels b").count() !== 2 || await peerRow.locator(".ref-overflow").count())
+    throw Error("Two references should show two badges, never +1");
+  git("branch", "third", topic);
+  await page.keyboard.press("Control+r");
+  const overflow = page.locator(".row.active .ref-overflow");
+  await overflow.waitFor();
+  if ((await overflow.textContent()) !== "+2") throw Error("Incorrect hidden ref count");
+  await overflow.hover();
+  await page.locator("#ref-popover button", {hasText: "third"}).waitFor();
+  await page.locator("#ref-popover button", {hasText: "third"}).click({button: "right"});
+  await page.waitForSelector("#contextMenu");
+  await page.keyboard.press("Escape");
+  await page.locator(".ref-select", {hasText: "feature/graph"}).dblclick();
+  await page.locator("footer", {hasText: "feature/graph"}).waitFor();
+  if (readBranch() !== "feature/graph" || await page.locator("dialog[open]").count())
+    throw Error("Double click did not switch branch directly");
+  await page.locator(".ref-select", {hasText: "main"}).filter({hasText: "↑"}).dblclick();
+  await page.locator("footer", {hasText: "main"}).waitFor();
+  git("branch", "-D", "peer", "third");
+  git("branch", "--unset-upstream", "main");
+  git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+  git("update-ref", "-d", "refs/remotes/origin/main");
+  const oldWidth = (await page.locator("#side").boundingBox()).width;
+  const seam = await page.getByRole("separator", {name: "Resize branches panel"}).boundingBox();
+  await page.mouse.move(seam.x + 3, seam.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(seam.x + 64, seam.y + 100, {steps: 4});
+  await page.mouse.up();
+  if ((await page.locator("#side").boundingBox()).width <= oldWidth + 20)
+    throw Error("Branch panel did not resize");
+  await click("detailToggle");
+  if (await page.isVisible("#detail")) throw Error("Commit panel did not hide");
+  await click("detailToggle");
+  await page.waitForSelector("#detail:visible");
   await click("row3");
   await page.waitForSelector("[data-id=file0]");
   await page.screenshot({ path: ".qa/test.png" });
@@ -248,15 +296,22 @@ try {
   if (!(await page.locator("[data-rb=start]").isDisabled()))
     throw Error("Invalid squash");
   await page.click("[data-rb=reset]");
-  await rows.first().dragTo(rows.nth(1));
-  await rows.first().press("r");
+  await rows.first().locator("[data-rb=down]").click();
+  if (!(await rows.first().textContent()).includes("local second")) throw Error("Rebase reorder failed");
+  await rows.first().locator("[data-rb=edit]").click();
   await page.fill("#rebase input", "new subject");
   await page.click("[data-rb=save]");
-  await rows.last().press("d");
+  await rows.last().locator("select").selectOption("drop");
+  if (!(await rows.first().textContent()).includes("new subject")) throw Error("Reword did not apply to the selected commit");
+  if ((await rows.last().locator("select").inputValue()) !== "drop") throw Error("Drop did not apply to the selected commit");
   await page.screenshot({ path: ".qa/rebase.png" });
   await page.click("[data-rb=start]");
-  await page.click("dialog[open] .primary");
-  await page.waitForSelector('.row.head:has-text("local first")');
+  await page.locator("dialog[open]:not(#rebase) .primary").click();
+  try {
+    await page.waitForSelector('.row.head:has-text("local first")');
+  } catch (error) {
+    throw Error((await page.locator("dialog[open]").allTextContents()).join(" ") + "\n" + git("log", "-3", "--format=%s"), { cause: error });
+  }
   if (
     git("log", "--format=%s", base + "..HEAD")
       .toString()

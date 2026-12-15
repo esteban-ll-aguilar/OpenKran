@@ -177,6 +177,8 @@ export async function interactiveRebase({
     e.stopPropagation();
     if (!edit.hidden || e.target.tagName === "SELECT" || e.ctrlKey || e.metaKey)
       return;
+    const row = locate(e);
+    if (row) index = Number(row.dataset.index);
     const key = e.key.toLowerCase();
     const cmd = Object.keys(actions).find((k) => k[0] === key);
     if (cmd) {
