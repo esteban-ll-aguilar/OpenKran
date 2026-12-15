@@ -289,7 +289,7 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
         }
         ("merge", [branch]) => {
             name("heads", branch)?;
-            exec(&["merge", "--no-edit", "--", branch])
+            exec(&["merge", "--no-ff", "--no-edit", "--", branch])
         }
         ("cherry", [id]) => exec(&["cherry-pick", hash(id)?]),
         ("revert", [id]) => exec(&["revert", "--no-edit", hash(id)?]),
@@ -656,6 +656,22 @@ mod tests {
         let picked = r.ok("head", &[]);
         r.ok("revert", &[picked.trim()]);
         assert!(!r.0.join("feature").exists());
+    }
+
+    #[test]
+    fn explicit_merge_records_both_parents_even_when_fast_forward_is_possible() {
+        let r = Repo::new();
+        let base = r.commit("base");
+        r.ok("create", &["feature/visible"]);
+        let feature = r.commit("feature file");
+        r.ok("switch", &["main"]);
+        r.ok("m:merge", &[&feature, "feature/visible", &base, "main"]);
+        let merge = r.ok("head", &[]).trim().to_owned();
+        let log = r.ok("log", &["1"]);
+        assert_eq!(log.split('\0').nth(1).unwrap(), format!("{base} {feature}"));
+        assert!(log.contains("Merge branch 'feature/visible' into main"));
+        r.ok("m:merge", &[&feature, "feature/visible", &merge, "main"]);
+        assert_eq!(r.ok("head", &[]).trim(), merge);
     }
 
     #[test]

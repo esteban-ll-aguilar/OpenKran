@@ -464,6 +464,19 @@ try {
     git("status", "--porcelain").length
   )
     throw Error("Interactive rebase failed");
+  const previous = git("rev-parse", "HEAD").toString().trim();
+  git("switch", "-c", "feature/visible-merge");
+  git("commit", "--allow-empty", "-m", "Forward-only source");
+  const source = git("rev-parse", "HEAD").toString().trim();
+  git("switch", "local-rewrite");
+  await page.keyboard.press("Control+r");
+  const featureBranch = page.locator('.ref-select[title="feature/visible-merge"]');
+  await featureBranch.click({button: "right"});
+  await page.getByRole("menuitem", {name:"Merge feature/visible-merge into local-rewrite", exact:true}).click();
+  await page.locator('.row.merge-row.head').filter({hasText:"Merge branch 'feature/visible-merge' into local-rewrite"}).waitFor();
+  if (await page.locator("dialog[open]").count() ||
+      git("show", "-s", "--format=%P").toString().trim() !== previous + " " + source)
+    throw Error("Explicit Merge should directly create a visible commit with two parents");
   if (errors.length) throw errors[0];
   console.log("OK");
 } finally {

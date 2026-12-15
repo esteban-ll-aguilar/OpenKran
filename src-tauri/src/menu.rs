@@ -214,7 +214,11 @@ pub(super) fn run(dir: &Path, op: &str, args: &[&str]) -> GitResult {
         ("m:merge" | "m:cherry" | "m:revert", []) => {
             clean(dir)?;
             if op == "m:merge" {
-                return exec(&["merge", "--no-edit", id]);
+                if on_branch && !current.is_empty() {
+                    let message = format!("Merge branch '{branch}' into {current}");
+                    return exec(&["merge", "--no-ff", "--no-edit", "-m", &message, id]);
+                }
+                return exec(&["merge", "--no-ff", "--no-edit", id]);
             }
             let parents = exec(&["show", "-s", "--no-show-signature", "--format=%P", id, "--"])?;
             let mut cmd = vec![

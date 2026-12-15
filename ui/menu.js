@@ -204,9 +204,7 @@ export function showMenu({
       ),
     );
   if (sources)
-    item("Merge " + branch + " into " + destination, () =>
-      confirm("Merge", title + " → " + destination, "merge"),
-    );
+    item("Merge " + branch + " into " + destination, () => mutate("merge"));
   line();
   const worktree = async (source) => {
     const folder = await invoke("folder");
