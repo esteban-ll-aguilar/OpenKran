@@ -1,4 +1,3 @@
-import { closeBranchPopover, showBranches, showTarget } from "./branch-controls.js";
 import { attachTerminal, detachTerminal, terminalVisible, toggleTerminal } from "./terminal.js";
 import { renderWork, submitWork } from "./work.js";
 import { interactiveRebase } from "./rebase.js";
@@ -95,7 +94,6 @@ function pushDestination() {
     ? { remote: ref.pushRemote, target: ref.pushRef, local: data.branch, head: data.head } : null;
 }
 function bar() {
-  closeBranchPopover();
   closePullMenu();
   $("header").innerHTML =
     btn("open", "", "folder", "Open repository") +
@@ -116,21 +114,13 @@ function bar() {
     btn("settings", "", "settings", "View settings") +
     btn("profile", "Default Profile", "circle-user-round", "Git identity");
   $("nav").innerHTML = path
-    ? `<div class="repo"><div>repository${btn("home", basename(path), "chevron-down", path)}</div>${icons["chevron-right"]}<div>branch${btn("branchMenu", data?.branch || "HEAD", "chevron-down", "Switch branch")}</div>${btn("mergeTarget", "", "git-merge", "Merge target")}</div>
+    ? `<div class="repo"><div>repository${btn("home", basename(path), "chevron-down", path)}</div>${icons["chevron-right"]}<div>branch${btn("branches", data?.branch || "HEAD", "chevron-down")}</div></div>
  <section class="actions">${btn("back", "Undo", "undo-2", "Undo local commit")}${btn("forward", "Redo", "redo-2", "Redo local commit")}<div class="pull-split">${btn("pull", pullPreference() === "fetch-all" ? "Fetch All" : "Pull", "arrow-down-to-line", "Run selected pull/fetch mode")}<button data-id="pullMenu" aria-label="Pull options" aria-haspopup="menu" aria-expanded="false" aria-controls="pullOptions">${icons["chevron-down"]}</button></div><div class="push-control">${btn("push", "Push", "arrow-up-from-line")}</div>${btn("create", "Branch", "git-branch")}${btn("stash", "Stash", "archive")}${btn("pop", "Pop", "archive-restore")}<i></i>${btn("terminal", "Terminal", "terminal")}</section>
  <section>${btn("actions", "Actions", "settings-2")}${btn("find", "Search", "search")}</section>`
     : btn("open", "Open", "folder-open") +
       btn("clone", "Clone", "git-fork") +
       btn("init", "Init", "circle-plus");
   if (path) {
-    for (const [id, label] of [["branchMenu", "Switch branch"], ["mergeTarget", "Merge target"]]) {
-      const control = $('[data-id="' + id + '"]');
-      control.setAttribute("aria-haspopup", "dialog");
-      control.setAttribute("aria-expanded", "false");
-      control.setAttribute("aria-label", label);
-    }
-    $("[data-id=branchMenu]").disabled = !data?.groups[0].length || !!data.operation;
-    $("[data-id=mergeTarget]").disabled = !data?.branch;
     const terminalButton = $('[data-id="terminal"]');
     terminalButton.setAttribute("aria-controls", "terminalDock");
     terminalButton.setAttribute("aria-pressed", String(terminalVisible()));
@@ -254,7 +244,7 @@ async function monitor(force = false) {
     !path ||
     dialog.open ||
     editing($("#viewer")) ||
-    ($("#contextMenu") || $("#branchPopover")) ||
+    $("#contextMenu") ||
     document.hidden
   )
     return;
@@ -1038,32 +1028,6 @@ async function click(id) {
     $("[data-id=collapse]").innerHTML =
       icons[collapsed ? "circle-chevron-right" : "circle-chevron-left"];
     return;
-  }
-  if (id === "branchMenu")
-    return showBranches($("[data-id=branchMenu]"), data.groups[0], data.branch,
-      name => task(() => change("switch", name)));
-  if (id === "mergeTarget") {
-    const { branch, head, groups, remotes } = data;
-    const key = "merge-target:" + JSON.stringify([path, branch]);
-    const local = groups[0].find(ref => ref.name === branch);
-    const refs = groups.slice(0, 2).flatMap((group, k) => group
-      .filter(ref => k || ref.name !== branch).map(ref => ({
-        ...ref, key: (k ? "remotes/" : "heads/") + ref.name,
-      })));
-    for (const ref of refs.filter(ref => ref.k === 1)) {
-      const remote = remotes.filter(name => ref.name.startsWith(name + "/")).sort((a, b) => b.length - a.length)[0];
-      if (!remote || local?.pushRemote !== remote || !local.pushRef.startsWith("refs/heads/")) continue;
-      const source = local.pushRef.slice(11);
-      const target = ref.name.slice(remote.length + 1);
-      if (source === target || !groups[1].some(r => r.name === remote + "/" + source && r.id === head)) continue;
-      ref.request = { remote, source, target };
-    }
-    return showTarget($("[data-id=mergeTarget]"), { refs, current: branch, head,
-      saved: () => localStorage.getItem(key) || "",
-      save: value => value ? localStorage.setItem(key, value) : localStorage.removeItem(key),
-      compare: (source, target) => git("compare-target", source, target),
-      request: args => task(() => invoke("open_compare", { path, ...args })),
-    });
   }
   if (id === "branches" || id === "list") {
     if (main.classList.contains("collapsed")) await click("collapse");
