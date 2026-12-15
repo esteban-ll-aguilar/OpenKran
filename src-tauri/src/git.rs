@@ -4,8 +4,6 @@ use std::process::{Command, Stdio};
 mod inspector;
 #[path = "menu.rs"]
 mod menu;
-#[path = "merge_preview.rs"]
-mod merge_preview;
 #[path = "rebase.rs"]
 pub(crate) mod rebase;
 #[path = "viewer.rs"]
@@ -187,7 +185,6 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
             git(Path::new("."), &["clone", "--", source, path], None)
         }
         ("branch", []) => exec(&["branch", "--show-current"]),
-        ("compare-target", [source, target]) => merge_preview::compare(dir, source, target),
         ("head", []) => git(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], Some(1)),
         ("position",[id]) => {
             hash(id)?;
@@ -662,35 +659,6 @@ mod tests {
     }
 
     #[test]
-    fn compare_target_is_read_only_and_distinguishes_clean_conflicting_and_included() {
-        let r = Repo::new();
-        let base = r.commit("shared");
-        r.setup(&["branch", "other"]);
-        r.setup(&["branch", "separate"]);
-        std::fs::write(r.0.join("shared"), "main version\n").unwrap();
-        r.ok("stage", &["shared"]);
-        r.ok("commit", &["main edit"]);
-        let main = r.ok("head", &[]).trim().to_owned();
-        r.ok("switch", &["other"]);
-        std::fs::write(r.0.join("shared"), "other version\n").unwrap();
-        r.ok("stage", &["shared"]);
-        r.ok("commit", &["other edit"]);
-        let other = r.ok("head", &[]).trim().to_owned();
-        r.ok("switch", &["separate"]);
-        let separate = r.commit("another-file");
-        let object_count = git(&r.0, &["count-objects", "-v"], None).unwrap();
-        let snapshot = r.ok("watch", &[]);
-        assert_eq!(r.ok("compare-target", &[&main, &base]), "clean\t1\t0");
-        assert_eq!(r.ok("compare-target", &[&base, &main]), "included\t0\t1");
-        assert_eq!(r.ok("compare-target", &[&main, &other]), "conflict\t1\t1");
-        assert_eq!(r.ok("compare-target", &[&main, &separate]), "clean\t1\t1");
-        assert_eq!(r.ok("watch", &[]), snapshot);
-        assert_eq!(git(&r.0, &["count-objects", "-v"], None).unwrap(), object_count);
-        r.setup(&["config", "merge.example.driver", "false"]);
-        assert_eq!(r.ok("compare-target", &[&main, &other]), "custom-driver\t1\t1");
-    }
-
-    #[test]
     fn local_sync() {
         let remote = Repo::empty();
         remote.setup(&["init", "--bare", "-b", "main"]);
@@ -747,49 +715,6 @@ mod tests {
         std::fs::write(r.0.join("not staged"), "unstaged").unwrap();
         r.setup(&["add", "--", "prepared"]);
         assert_eq!(r.ok("staged-summary", &[]), "A\0prepared\0");
-    }
-
-    #[test]
-    fn reset_menu_preserves_soft_mixed_changes_and_blocks_untracked_hard_collisions() {
-        let r = Repo::new();
-        r.commit("shared");
-        let target = r.commit("target-file");
-        r.setup(&["rm", "--", "target-file"]);
-        r.ok("commit", &["remove fixture"]);
-        let head = r.ok("head", &[]).trim().to_owned();
-        fs::write(r.0.join("shared"), "local edit\n").unwrap();
-        r.ok("stage", &["shared"]);
-        assert!(r.call("m:reset", &[&target, "", &head, "main", "hard", "wrong"]).is_err());
-        fs::write(r.0.join("target-file"), "untracked work\n").unwrap();
-        assert!(r.call("m:reset", &[&target, "", &head, "main", "hard", "main"]).unwrap_err().contains("untracked"));
-        assert_eq!(fs::read_to_string(r.0.join("target-file")).unwrap(), "untracked work\n");
-        fs::remove_file(r.0.join("target-file")).unwrap();
-        r.ok("m:reset", &[&target, "", &head, "main", "soft"]);
-        assert!(git(&r.0, &["diff", "--cached", "--name-only"], None).unwrap().contains("shared"));
-        r.ok("m:reset", &[&head, "", &target, "main", "mixed"]);
-        assert!(git(&r.0, &["diff", "--cached", "--name-only"], None).unwrap().is_empty());
-        assert_eq!(fs::read_to_string(r.0.join("shared")).unwrap(), "local edit\n");
-        r.ok("m:reset", &[&target, "", &head, "main", "hard", "main"]);
-        assert_eq!(fs::read_to_string(r.0.join("shared")).unwrap(), "hello\n");
-    }
-
-    #[test]
-    fn remote_menu_worktree_and_checkout_create_explicit_tracking_branches() {
-        let remote = Repo::empty();
-        remote.setup(&["init", "--bare", "-b", "main"]);
-        let r = Repo::new();
-        let base = r.commit("base");
-        r.ok("remote", &["origin", remote.path()]);
-        r.ok("publish", &["origin", "main"]);
-        let head = r.commit("head");
-        let worktree = Repo::empty();
-        assert!(r.call("m:checkoutRemote", &[&head, "", &head, "main", "origin/main", &head, "wrong"]).is_err());
-        r.ok("m:worktreeRemote", &[&head, "", &head, "main", worktree.path(), "origin/main", &base, "tree-tracking"]);
-        assert_eq!(worktree.ok("head", &[]).trim(), base);
-        assert_eq!(git(&worktree.0, &["rev-parse", "--abbrev-ref", "@{upstream}"], None).unwrap().trim(), "origin/main");
-        r.ok("m:checkoutRemote", &[&head, "", &head, "main", "origin/main", &base, "remote-tracking"]);
-        assert_eq!(r.ok("branch", &[]).trim(), "remote-tracking");
-        assert_eq!(r.ok("head", &[]).trim(), base);
     }
 
     #[test]

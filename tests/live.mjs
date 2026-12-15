@@ -195,37 +195,10 @@ try {
   if (!digest.includes("Add index.html")) throw Error("Existing commit summary did not read Git changes");
   await click("close");
   if (await page.locator(".work").count()) throw Error("Clean repo shows WIP");
-  await page.locator(".row.head").evaluate(row =>
-    row.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, clientX:240, clientY:115})));
+  await page.locator(".row.head").click({ button: "right" });
   await page.waitForSelector("#contextMenu");
-  const context = page.locator("#contextMenu");
-  const reset = context.getByRole("menuitem", {name: "Reset main to this commit"});
-  const resetOptions = page.getByRole("menu", {name: "Reset main to this commit"});
-  await reset.hover();
-  await resetOptions.waitFor();
-  if (await resetOptions.getByRole("menuitem").count() !== 3)
-    throw Error("Reset does not have all three lateral choices");
-  const [menuBox, subBox] = await Promise.all([context.boundingBox(), resetOptions.boundingBox()]);
-  if (subBox.x < menuBox.x + menuBox.width - 3)
-    throw Error("Reset options did not open to the right");
-  await page.screenshot({path: ".qa/reset-submenu.png"});
   await page.keyboard.press("Escape");
-  await resetOptions.waitFor({state:"detached"});
-  await reset.press("ArrowRight");
-  await resetOptions.waitFor();
-  await resetOptions.getByRole("menuitem", {name:"Hard · discard tracked changes"}).click();
-  await page.locator("dialog[open] input").waitFor();
-  await click("close");
-  await page.locator(".row.head").evaluate(row =>
-    row.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true, clientX:1250, clientY:115})));
-  await reset.hover();
-  await resetOptions.waitFor();
-  const [edgeMenu, edgeSub] = await Promise.all([context.boundingBox(), resetOptions.boundingBox()]);
-  if (edgeSub.x + edgeSub.width > edgeMenu.x + 3 || edgeSub.x < 0)
-    throw Error("Submenu was clipped instead of flipping left: " + JSON.stringify({edgeMenu, edgeSub}));
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await page.waitForSelector("#contextMenu", {state: "detached"});
+  await page.waitForSelector("#contextMenu", { state: "detached" });
   git("switch", "-c", "feature/graph");
   git("commit", "--allow-empty", "-m", "Dibujar ramas y etiquetas");
   git("switch", "main");
@@ -254,18 +227,6 @@ try {
   }))) throw Error("Tracking arrows should be between the branch name and three-dot menu");
   if ((await page.locator('[data-id=push]').getAttribute("title")) !== "Push to origin/main")
     throw Error("Push did not disclose the upstream destination");
-  const remoteBadge = page.locator('.labels b[data-ref-k="1"]', {hasText: "origin/main"}).first();
-  await remoteBadge.click({button:"right"});
-  await context.getByRole("menuitem", {name:"Checkout", exact: true}).hover();
-  const checkoutSub = page.getByRole("menu", {name:"Checkout", exact:true});
-  await checkoutSub.getByRole("menuitem", {name:"origin/main", exact:true}).waitFor();
-  await checkoutSub.getByRole("menuitem", {name:"This commit (detached HEAD)", exact:true}).waitFor();
-  await context.getByRole("menuitem", {name:"Create worktree from", exact:true}).hover();
-  await page.getByRole("menu", {name:"Create worktree from", exact:true})
-    .getByRole("menuitem", {name:"origin/main", exact:true}).waitFor();
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-
   await click("push");
   await page.locator("footer", {hasText: "push-tracked"}).waitFor();
   if (await page.locator("dialog[open]").count() || pushes.length !== 1 || pushes[0].slice(2).join("/") !== "origin/refs/heads/main")
@@ -320,26 +281,8 @@ try {
   await page.locator("footer", {hasText: "feature/graph"}).waitFor();
   if (readBranch() !== "feature/graph" || await page.locator("dialog[open]").count())
     throw Error("Double click did not switch branch directly");
-  await click("mergeTarget");
-  const target = page.getByRole("dialog", {name: "Merge target"});
-  await target.getByRole("button", {name: "Set target branch"}).click();
-  await target.getByRole("textbox", {name: "Filter target branches"}).fill("origin/main");
-  await target.getByRole("button", {name: "origin/main", exact: true}).click();
-  await target.getByRole("heading", {name: "No conflicts detected"}).waitFor();
-  if (readBranch() !== "feature/graph")
-    throw Error("Choosing a merge target changed the checked-out branch");
-  await page.screenshot({path: ".qa/merge-target.png"});
-  await page.keyboard.press("Escape");
-  await click("mergeTarget");
-  await target.getByRole("heading", {name: "No conflicts detected"}).waitFor();
-  await page.keyboard.press("Escape");
-  await click("branchMenu");
-  const list = page.getByRole("dialog", {name: "Switch branch"});
-  await list.getByRole("textbox", {name: "Filter local branches"}).fill("mai");
-  await list.locator('[data-branch="main"]').click();
+  await page.locator(".ref-line", {hasText: "main"}).filter({hasText: "↑"}).locator(".ref-select").dblclick();
   await page.locator("footer", {hasText: "main"}).waitFor();
-  if (readBranch() !== "main" || await page.locator("dialog[open]").count())
-    throw Error("Branch dropdown did not perform a direct checkout");
   git("branch", "-D", "peer", "third");
   git("branch", "--unset-upstream", "main");
   git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD");

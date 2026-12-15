@@ -19,9 +19,6 @@ pub(super) fn clean(dir: &Path) -> Result<(), String> {
     {
         return Err("Commit or stash tracked changes first.".into());
     }
-    idle(dir)
-}
-fn idle(dir: &Path) -> Result<(), String> {
     let meta = git(dir, &["rev-parse", "--absolute-git-dir"], None)?;
     if [
         "MERGE_HEAD",
@@ -36,55 +33,6 @@ fn idle(dir: &Path) -> Result<(), String> {
     .any(|p| Path::new(meta.trim_end()).join(p).exists())
     {
         return Err("Finish the current Git operation first.".into());
-    }
-    Ok(())
-}
-
-fn protect_untracked(dir: &Path, id: &str) -> Result<(), String> {
-    use std::collections::BTreeSet;
-    // Include ignored paths: Git hard reset can overwrite them on collisions.
-    let others = git(dir, &["ls-files", "--others", "-z"], None)?;
-    if others.is_empty() {
-        return Ok(());
-    }
-    let target = git(dir, &["ls-tree", "-r", "--name-only", "-z", id], None)?;
-    if others.contains('\u{fffd}') || target.contains('\u{fffd}') {
-        return Err("Cannot verify untracked paths safely in this repository.".into());
-    }
-    let insensitive = cfg!(any(windows, target_os = "macos"))
-        || git(
-            dir,
-            &["config", "--bool", "--get", "core.ignorecase"],
-            Some(1),
-        )?
-        .trim()
-            == "true";
-    let key = |name: &str| {
-        if insensitive {
-            name.to_lowercase()
-        } else {
-            name.to_owned()
-        }
-    };
-    let target: BTreeSet<String> = target
-        .split('\0')
-        .filter(|p| !p.is_empty())
-        .map(key)
-        .collect();
-    for path in others.split('\0').filter(|p| !p.is_empty()).map(key) {
-        let prefix = format!("{path}/");
-        let child = target
-            .range(prefix.clone()..)
-            .next()
-            .is_some_and(|t| t.starts_with(&prefix));
-        let parent = path
-            .match_indices('/')
-            .any(|(i, _)| target.contains(&path[..i]));
-        if target.contains(&path) || child || parent {
-            return Err(
-                "Hard reset would overwrite an untracked file. Move it or back it up first.".into(),
-            );
-        }
     }
     Ok(())
 }
@@ -158,28 +106,6 @@ pub(super) fn run(dir: &Path, op: &str, args: &[&str]) -> GitResult {
         }
         ("m:checkout", []) if on_branch => exec(&["switch", "--no-guess", "--", branch]),
         ("m:detach", []) => exec(&["switch", "--detach", id]),
-        ("m:checkoutRemote", [target, expected, name]) => {
-            let tracking = reference(dir, "remotes", target)?;
-            reference(dir, "heads", name)?;
-            hash(expected)?;
-            if resolve(&tracking)?.trim() != *expected {
-                return Err("Remote branch changed. Reopen the menu.".into());
-            }
-            exec(&["switch", "--track", "-c", name, &tracking])
-        }
-        ("m:worktreeRemote", [folder, target, expected, name])
-            if Path::new(folder).is_absolute() =>
-        {
-            let tracking = reference(dir, "remotes", target)?;
-            reference(dir, "heads", name)?;
-            hash(expected)?;
-            if resolve(&tracking)?.trim() != *expected {
-                return Err("Remote branch changed. Reopen the menu.".into());
-            }
-            exec(&[
-                "worktree", "add", "--track", "-b", name, "--", folder, &tracking,
-            ])
-        }
         ("m:create", [name]) => {
             reference(dir, "heads", name)?;
             exec(&["switch", "-c", name, id])
@@ -252,13 +178,8 @@ pub(super) fn run(dir: &Path, op: &str, args: &[&str]) -> GitResult {
             })
         }
         ("m:reset", [mode]) if !current.is_empty() && matches!(*mode, "soft" | "mixed") => {
-            idle(dir)?;
+            clean(dir)?;
             exec(&["reset", &format!("--{mode}"), id, "--"])
-        }
-        ("m:reset", ["hard", confirmation]) if !current.is_empty() && *confirmation == current => {
-            idle(dir)?;
-            protect_untracked(dir, id)?;
-            exec(&["reset", "--hard", id, "--"])
         }
         ("m:drop", []) | ("m:reword", [_]) if tip => {
             clean(dir)?;
