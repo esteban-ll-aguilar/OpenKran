@@ -58,3 +58,22 @@
   font: inherit;
   resize: vertical;
 }
+#pullOptions {
+  position: fixed;
+  z-index: 1000;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  padding: 5px 0;
+  border: 1px solid #59606a;
+  border-radius: 5px;
+  color: #e6eaee;
+  background: #2d333b;
+  box-shadow: 0 6px 20px #0008;
+}
+#pullOptions button { display: block; width: 100%; text-align: left; padding: 7px 14px; }
+#pullOptions button:is(:hover, :focus-visible):enabled { background: #41536a; }
+#pullOptions hr { border: 0; border-top: 1px solid #565d67; margin: 4px 0; }
+#pullOptions > p { padding: 6px 14px; margin: 0; max-width: 26em; color: #b8bdc5; }
+#pullOptions [role=menuitemradio]::before { content: "◯"; margin-right: 12px; }
+#pullOptions [aria-checked=true] { background: #45624e; }
+#pullOptions [aria-checked=true]::before { content: "⦿"; }

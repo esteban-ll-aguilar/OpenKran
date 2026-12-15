@@ -1,3 +1,4 @@
+import { summarizeStaged } from "./commit-summary.js";
 const panels = new WeakMap();
 const status = {
   M: ["modified", "pencil"],
@@ -72,6 +73,7 @@ export async function renderInspector({
   go,
   openFile,
   menu,
+  modal,
 }) {
   const commit = data.commits.find((c) => c.hash === hash);
   const previous = panels.get(el);
@@ -117,6 +119,7 @@ export async function renderInspector({
       <button data-id="copy-sha" title="Copy SHA · ${esc(hash)}" aria-label="Copy SHA">
         <code>${esc(hash.slice(0, 7))}</code>${icons.copy}</button>
       <span role="status"></span>
+      ${btn("summarize-commit", "Summarize changes", "list", "Summarize locally without AI")}
       <button data-id="commit-menu" aria-label="Commit actions" aria-haspopup="menu" title="Commit actions">•••</button>
     </div>
     <div class="ins-message" tabindex="0">${esc(commit.msg)}${description?.trim() ? "\n\n" + esc(description.trimEnd()) : ""}</div>
@@ -198,6 +201,12 @@ export async function renderInspector({
     if (!button) return;
     const id = button.dataset.id;
     if (id === "commit-menu") return menu(event);
+    if (id === "summarize-commit")
+      return task(() => {
+        const digest = summarizeStaged(raw);
+        return modal("Commit changes", digest ? "<p>" + esc(digest.summary) + "</p><pre class='commit-digest'>" +
+          esc(digest.description) + "</pre>" : "<p>No files changed.</p>");
+      });
     if (id === "copy-sha")
       return task(async () => {
         await navigator.clipboard.writeText(hash);

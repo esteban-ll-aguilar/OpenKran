@@ -93,10 +93,29 @@ try {
   await page.waitForSelector("[data-id=unstage0]");
   if ((await page.inputValue("[name=summary]")) !== "Draft")
     throw Error("draft lost");
+  await page.locator("[data-action=suggest]").click();
+  await page.locator("dialog[open]").waitFor();
+  await click("close");
+  if ((await page.inputValue("[name=summary]")) !== "Draft")
+    throw Error("Suggestion overwrote an existing draft");
+  copyFileSync("ui/app.css", path + "/local.css");
+  await page.locator('button[title="local.css"]').waitFor();
+  await page.fill("[name=summary]", "");
+  await page.locator("[data-action=suggest]").click();
+  await page.waitForFunction(() => document.querySelector("[name=summary]")?.value === "Add index.html");
+  const draftDescription = await page.inputValue("[name=description]");
+  if (draftDescription !== "- Add index.html" || requests.length)
+    throw Error("Suggestion must be local and use only staged files");
+  rmSync(path + "/local.css");
+  await page.fill("[name=description]", "");
   await page.fill("[name=summary]", "Crear vista del historial");
   await click("commit");
   await page.waitForSelector(".row.head.active");
   await page.waitForSelector(".inspector");
+  await click("summarize-commit");
+  const digest = await page.locator("dialog[open]").textContent();
+  if (!digest.includes("Add index.html")) throw Error("Existing commit summary did not read Git changes");
+  await click("close");
   if (await page.locator(".work").count()) throw Error("Clean repo shows WIP");
   await page.locator(".row.head").click({ button: "right" });
   await page.waitForSelector("#contextMenu");
@@ -121,6 +140,27 @@ try {
   git("branch", "peer", topic);
   await page.keyboard.press("Control+r");
   await page.locator(".ref-select", {hasText: "main"}).filter({hasText: "↑"}).waitFor();
+  await click("pullMenu");
+  const options = page.getByRole("menu", {name: "Pull options"});
+  await options.waitFor();
+  if ((await options.getByRole("menuitemradio").count()) !== 4)
+    throw Error("Pull split menu did not expose the Git modes");
+  await page.screenshot({path: ".qa/pull-options.png"});
+  await page.keyboard.press("Escape");
+  await options.waitFor({state: "detached"});
+  await click("pullMenu");
+  await options.getByRole("menuitemradio", {name: "Pull (rebase)", exact: true}).click();
+  if (await page.locator("dialog[open]").count()) throw Error("Selecting a default executed a pull");
+  await click("pullMenu");
+  if ((await options.getByRole("menuitemradio", {name: "Pull (rebase)", exact: true}).getAttribute("aria-checked")) !== "true")
+    throw Error("The default pull mode was not saved");
+  await page.keyboard.press("Escape");
+  await click("pull");
+  await page.locator("dialog[open]").waitFor();
+  if (!(await page.locator("dialog[open]").textContent()).includes("new IDs"))
+    throw Error("Rebase confirmation did not mention rewriting commits");
+  await click("close");
+
   await page.locator(".ref-select", {hasText: "feature/graph"}).click();
   await page.locator(".row.active", {hasText: "Dibujar ramas y etiquetas"}).waitFor();
   const readBranch = () => git("branch", "--show-current").toString().trim();
@@ -129,6 +169,13 @@ try {
   const peerRow = page.locator(".row.active");
   if (await peerRow.locator(".labels b").count() !== 2 || await peerRow.locator(".ref-overflow").count())
     throw Error("Two references should show two badges, never +1");
+  const chipColors = await peerRow.locator(".labels b").evaluateAll(nodes => nodes.map(n => n.style.getPropertyValue("--branch-tint")));
+  if (!chipColors[0] || new Set(chipColors).size !== 2)
+    throw Error("Different branches should keep their own color");
+  if (await page.locator(".row").count() !== await page.locator(".row .commit-avatar").count())
+    throw Error("Every commit, including merges, should have an author circle");
+  if (await peerRow.locator(".labels").evaluate(el => getComputedStyle(el).justifyContent) !== "flex-end")
+    throw Error("Branch labels should align right");
   git("branch", "third", topic);
   await page.keyboard.press("Control+r");
   const overflow = page.locator(".row.active .ref-overflow");
@@ -175,7 +222,14 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForSelector("#center:visible");
   copyFileSync("ui/app.js", path + "/index.html");
-  await page.waitForSelector(".work");
+  copyFileSync("ui/app.css", path + "/new.css");
+  await page.waitForSelector('.work .change-total[data-change="A"]');
+  const edits = page.locator(".work .change-total[data-change=M]");
+  const additions = page.locator(".work .change-total[data-change=A]");
+  if (await edits.getAttribute("aria-label") !== "1 modified" ||
+      await additions.getAttribute("aria-label") !== "1 added")
+    throw Error("WIP did not separate added and edited files");
+  rmSync(path + "/new.css");
   if (!(await page.isVisible(".inspector")))
     throw Error("Selection lost on external edit");
   await click("work");

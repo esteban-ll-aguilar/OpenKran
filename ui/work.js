@@ -1,3 +1,5 @@
+import { summarizeStaged } from "./commit-summary.js";
+import { workingCounts, renderCounts } from "./change-counts.js";
 const drafts = new Map();
 let current;
 
@@ -90,16 +92,15 @@ export function renderWork({
       : null;
   const root = document.createElement("div");
   root.className = "wk";
-  const count = changes.length;
   root.innerHTML = `
-    <div class="wk-count">${count} file change${count === 1 ? "" : "s"} on <span>${esc(branch || "HEAD")}</span></div>
+    <div class="wk-count">${renderCounts(workingCounts(changes), icons)} <span>on ${esc(branch || "HEAD")}</span></div>
     ${data.operation ? `<section class="operation">${esc(data.operation)}${btn("abort", "Abort")}${unresolved.length ? unresolved.length + " conflicts" : btn("finish", "Continue")}</section>` : ""}
     <div class="wk-tools">
       <button data-action="sort" title="Reverse sort order" aria-label="Reverse sort order"></button>
       <button data-action="path">☰ Path</button><button data-action="tree">${icons["git-fork"]}Tree</button>
     </div>
     <div class="wk-groups"></div>
-    <div class="wk-tab"><div>${icons["git-commit-horizontal"]} Commit</div></div>
+    <div class="wk-tab"><div>${icons["git-commit-horizontal"]} Commit</div><button type="button" data-action="suggest" title="Generate a local draft from staged files. No AI." ${groups[1].length && !unresolved.length && !state.amend ? "" : "disabled"}>Suggest message</button></div>
     <label><input type="checkbox" name="amend" ${state.amend ? "checked" : ""} ${head ? "" : "disabled"}>Amend previous commit</label>
     <div class="wk-editor">
       <input name="summary" aria-label="Commit summary" placeholder="Commit summary" autocomplete="off"><output></output>
@@ -247,6 +248,20 @@ export function renderWork({
     }
     if (!button) return;
     const { action, index } = button.dataset;
+    if (action === "suggest")
+      return task(async () => {
+        const suggestion = summarizeStaged(await git("staged-summary"));
+        if (!root.isConnected || current !== panel) return;
+        if (!suggestion) throw new Error("Stage files before generating a commit message.");
+        if ((message.summary.trim() || message.description.trim()) &&
+          !(await ask("Replace the commit draft?", suggestion.summary + "\n\n" + suggestion.description, "Replace draft")))
+          return;
+        if (!root.isConnected || current !== panel) return;
+        summary.value = message.summary = suggestion.summary;
+        description.value = message.description = suggestion.description;
+        update();
+        summary.focus();
+      });
     if (action === "stageAll" || action === "unstageAll")
       return task(() => change(action));
     if (action === "toggle") state.collapsed[index] = !state.collapsed[index];

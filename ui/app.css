@@ -477,35 +477,6 @@ em,
   width: auto;
   height: 34px;
 }
-.work .lane:before,
-.head .lane:before {
-  content: "";
-  position: absolute;
-  inset: 4px 4px 3px 44px;
-  background: #155b6c;
-  z-index: 0;
-}
-.head .lane:before {
-  background: #17333b;
-  border-right: 3px solid #14a8bc;
-}
-.lane svg {
-  position: relative;
-}
-.author-dot {
-  position: absolute;
-  top: 4px;
-  transform: translateX(-50%);
-  border-radius: 50%;
-  width: 26px;
-  height: 26px;
-  border: 2px solid #607b8e;
-  color: white;
-  background: #285565;
-  display: grid;
-  place-items: center;
-  font: 600 11px system-ui;
-}
 .row:not(.head) .labels .k0 {
   background: #1e3d47;
 }
@@ -531,8 +502,9 @@ em,
   margin-right: 4px;
   width: 13px;
 }
-.row > span {
+.row > span:not(.commit-avatar) {
   flex: 1;
+  min-width: 0;
   padding-left: 8px;
 }
 .row small,
@@ -713,9 +685,6 @@ dialog pre {
 .labels b { flex: 0 1 auto; gap: 4px; }
 .labels b svg { width: 13px; flex: 0 0 13px; }
 .ref-overflow { cursor: context-menu; }
-.author-dot { top: 7px; width: 20px; height: 20px; font-size: 8px; pointer-events: none; }
-.author-dot.merge-dot { background: #283b57; border-color: #92baff; }
-.merge-dot svg { width: 12px; height: 12px; }
 #ref-popover {
   position: fixed; z-index: 15; min-width: 145px; max-width: min(310px, 96vw);
   max-height: min(275px, 70vh); overflow: auto; display: grid; padding: 4px;
@@ -727,3 +696,48 @@ dialog pre {
 #refs { min-height: 100%; display: flex; flex-direction: column; }
 #refs > details { flex: none; }
 #refs > details:not(.remote-section) + .remote-section { margin-top: auto; }
+nav .pull-split { display: flex; align-items: stretch; border-radius: 4px; }
+nav .pull-split:hover, nav .pull-split:has([aria-expanded="true"]) { background: #3e444e; }
+nav .pull-split [data-id="pull"] { min-width: 45px; }
+nav .pull-split [data-id="pullMenu"] { min-width: 22px; padding: 0 3px; justify-content: center; }
+nav .pull-split [data-id="pullMenu"] svg { width: 14px; }
+
+/* Keep branch labels and author marks connected to their exact graph lanes. */
+.labels { justify-content: flex-end; padding: 0 0 0 12px; }
+.labels.linked::after {
+  content: ""; flex: 0 0 8px; align-self: center; border-top: 1px solid var(--track);
+  opacity: .56;
+}
+.lane { padding-left: 28px; }
+.lane.tracked::before {
+  content: ""; position: absolute; left: var(--lane-x); right: 2px;
+  top: 4px; bottom: 3px; background: color-mix(in srgb, var(--track) 14%, transparent);
+  border-right: 2px solid var(--track);
+}
+.head .lane.tracked::before { background: color-mix(in srgb, var(--track) 36%, transparent); }
+.lane.linked::after {
+  content: ""; position: absolute; left: 0; top: 16px; width: var(--lane-x);
+  border-top: 1px solid var(--track); opacity: .65;
+}
+.lane svg { position: relative; z-index: 1; }
+.commit-avatar {
+  position: absolute; z-index: 2; left: var(--lane-x); top: 5px; transform: translateX(-50%);
+  display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid var(--track);
+  border-radius: 50%; background: #314350; color: #edfafa; font: 600 9px system-ui;
+  pointer-events: none;
+}
+#refs .ref-line.active { background: #36543d; }
+#refs .ref-line.active .lucide-check { color: #a7dd9e; }
+.wip-counts, .wk-count { display: flex; gap: 12px; flex-wrap: wrap; }
+.change-total { display: inline-flex; gap: 4px; align-items: center; }
+.change-total[data-change=M] svg { color: #eca240; }
+.change-total[data-change=A] svg { color: #66c273; }
+.change-total[data-change=D] svg, .change-total[data-change=U] svg { color: #e97c69; }
+.change-total[data-change=R] svg, .change-total[data-change=C] svg { color: #88aaf0; }
+
+.commit-digest { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.labels b:is(.k0, .k1)[style] { background: color-mix(in srgb, var(--branch-tint) 42%, #19222f); }
+.head .labels b.k0[style] { background: color-mix(in srgb, var(--branch-tint) 60%, #19222f); }
+.merge-row .commit-avatar { outline: 1px solid var(--track); outline-offset: 1px; }
+.commit-avatar.without-lane { left: 42px; border-color: #587786; }

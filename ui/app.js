@@ -4,6 +4,8 @@ import { reviews, reviewBadge, showReviews } from "./reviews.js";
 import { renderInspector } from "./inspector.js";
 import { renderViewer, editing, release } from "./viewer.js";
 import { showMenu } from "./menu.js";
+import { pullActions, showPullMenu, closePullMenu } from "./pull.js";
+import { workingCounts, renderCounts } from "./change-counts.js";
 let viewing = null,
   follow = true,
   soloName = "",
@@ -17,7 +19,7 @@ function applyView() {
   if (z) z.textContent = (localStorage.scale || 100) + "%";
 }
 applyView();
-import { graph } from "./graph.js";
+import { graph, branchHue, branchColor } from "./graph.js";
 import { icons } from "./icons.js";
 const $ = (q) => document.querySelector(q),
   invoke = (...a) => window.__TAURI__.core.invoke(...a);
@@ -83,7 +85,9 @@ let snapshot = "",
 const groupsOpen = new Set([0]);
 const remoteOpen = new Set();
 let redo = null;
+const pullPreference = () => localStorage.getItem("pull-default:" + path) || "ff-only";
 function bar() {
+  closePullMenu();
   $("header").innerHTML =
     btn("open", "", "folder", "Open repository") +
     btn("home", "Launchpad", "rocket") +
@@ -104,7 +108,7 @@ function bar() {
     btn("profile", "Default Profile", "circle-user-round", "Git identity");
   $("nav").innerHTML = path
     ? `<div class="repo"><div>repository${btn("home", basename(path), "chevron-down", path)}</div>${icons["chevron-right"]}<div>branch${btn("branches", data?.branch || "HEAD", "chevron-down")}</div></div>
- <section class="actions">${btn("back", "Undo", "undo-2", "Undo local commit")}${btn("forward", "Redo", "redo-2", "Redo local commit")}${btn("pull", "Pull", "arrow-down-to-line")}${btn("fetch", "", "chevron-down", "Fetch")}${btn("push", "Push", "arrow-up-from-line")}${btn("create", "Branch", "git-branch")}${btn("stash", "Stash", "archive")}${btn("pop", "Pop", "archive-restore")}<i></i>${btn("terminal", "Terminal", "terminal")}</section>
+ <section class="actions">${btn("back", "Undo", "undo-2", "Undo local commit")}${btn("forward", "Redo", "redo-2", "Redo local commit")}<div class="pull-split">${btn("pull", pullPreference() === "fetch-all" ? "Fetch All" : "Pull", "arrow-down-to-line", "Run selected pull/fetch mode")}<button data-id="pullMenu" aria-label="Pull options" aria-haspopup="menu" aria-expanded="false" aria-controls="pullOptions">${icons["chevron-down"]}</button></div>${btn("push", "Push", "arrow-up-from-line")}${btn("create", "Branch", "git-branch")}${btn("stash", "Stash", "archive")}${btn("pop", "Pop", "archive-restore")}<i></i>${btn("terminal", "Terminal", "terminal")}</section>
  <section>${btn("actions", "Actions", "settings-2")}${btn("find", "Search", "search")}</section>`
     : btn("open", "Open", "folder-open") +
       btn("clone", "Clone", "git-fork") +
@@ -116,6 +120,9 @@ function bar() {
       data.changes.length > 0;
     $("[data-id=forward]").disabled =
       !redo || redo.base !== data?.head || redo.branch !== data?.branch;
+    const canPull = !!data?.groups[0].some(r => r.name === data.branch && r.upstream) && !data.operation;
+    $("[data-id=pull]").disabled = pullPreference() === "fetch-all" ? !data?.remotes.length : !canPull;
+    $("[data-id=pullMenu]").disabled = !canPull && !data?.remotes.length;
     $("[data-id=pop]").disabled = !data?.stashes;
     $("[data-id=stash]").disabled = !data?.changes?.length;
   }
@@ -241,7 +248,13 @@ async function monitor(force = false) {
       return;
     }
     nextCheck = Date.now() + (retryNative > Date.now() ? 950 : 5000);
-    if (stamp !== snapshot) await task(() => refresh(stamp));
+    if (stamp !== snapshot) {
+      if ($(".review-info")) {
+        const currentHead = await git("head");
+        if (root !== path || busy || dialog.open || (currentHead.trim() === data?.head && $(".review-info"))) return;
+      }
+      await task(() => refresh(stamp));
+    }
   } catch (e) {
     if (path === root && $("footer")) $("footer").title = String(e);
   } finally {
@@ -342,6 +355,10 @@ async function refresh(stamp) {
     groups[k].push(entry);
     (labels[id] ??= []).push(entry);
   }
+  const hues = new Map(groups[0].filter(ref => ref.upstream)
+    .map(ref => [ref.upstream, branchHue(ref.name)]));
+  for (const ref of groups[0]) ref.hue = branchHue(ref.name);
+  for (const ref of groups[1]) ref.hue = hues.get("refs/remotes/" + ref.name) ?? branchHue(ref.name);
   const keepReview = watched && !!$(".review-info") && data?.head === head.trim() &&
     data.branch === branch.trim() && data.remotes.join("\n") === remotes.trim();
   data = {
@@ -482,7 +499,12 @@ function buildLayout() {
     visibleRows.push(i);
     if (tip) c.parents.forEach((h) => allowed.add(h));
   });
-  const nodes = visibleRows.map((i) => data.commits[i]);
+  const nodes = visibleRows.map((i) => {
+    const commit = data.commits[i];
+    const refs = data.labels[commit.hash] || [];
+    const ref = refs.find(r => r.k === 0) || refs.find(r => r.k === 1);
+    return { ...commit, hue: ref?.hue };
+  });
   if (data.changes.length)
     nodes.unshift({
       hash: "WIP",
@@ -493,11 +515,11 @@ function buildLayout() {
 function historyRows() {
   hideRefs();
   const h = $("#history");
-  const width = Math.max(105, layout.width + 38);
+  const width = Math.max(104, layout.width + 29);
   $("#center").style.setProperty("--lanes", width + "px");
   h.innerHTML =
     (data.changes.length
-      ? `<button data-id="work" class="work ${!selected ? "active" : ""}"><div class="labels"></div><div class="lane">${query ? "" : layout.rows[0]}</div><b>// WIP</b>${icons.pencil}${data.changes.length}</button>`
+      ? `<button data-id="work" class="work ${!selected ? "active" : ""}"><div class="labels"></div><div class="lane">${query ? "" : layout.rows[0]}</div><b>// WIP</b><span class="wip-counts">${renderCounts(workingCounts(data.changes), icons, true)}</span></button>`
       : "") +
     visibleRows
       .map((i, index) => {
@@ -527,16 +549,18 @@ function historyRows() {
           .toUpperCase();
         const badge = shown.map(ref => {
           const trackingHere = ref.k === 0 && refs.some(r => r.k === 1 && ref.upstream === "refs/remotes/" + r.name);
-          return '<b class="k' + ref.k + '" data-ref-k="' + ref.k + '" data-ref-i="' +
+          const tint = branchColor(ref.hue);
+          return '<b class="k' + ref.k + '"' + (tint ? ' style="--branch-tint:' + tint + '"' : '') +
+            ' data-ref-k="' + ref.k + '" data-ref-i="' +
             data.groups[ref.k].indexOf(ref) + '">' + (ref === primary ? icons.check : "") +
             '<span>' + esc(ref.name) + '</span>' + icons[["laptop", "cloud", "tag"][ref.k]] +
             (trackingHere ? icons.cloud : "") + directions(ref) + '</b>';
         }).join("") + (badges.length > 2 ? '<em class="ref-overflow">+' + (badges.length - 1) + '</em>' : "");
         const merge = c.parents.length > 1;
-        const marker = !query
-          ? `<div class="author-dot ${merge ? "merge-dot" : ""}" style="left:${30 + layout.centers[lane]}px">${merge ? icons["git-merge"] : esc(avatar)}</div>`
-          : "";
-        return `<button data-id="row${i}" class="row ${merge ? "merge-row" : ""} ${selected === c.hash ? "active" : ""} ${head ? "head" : ""}" title="${esc([c.msg, c.author, new Date(c.time * 1000).toLocaleString(), ...refs.map((r) => r.name)].join(" · "))}"><div class="labels">${badge}</div><div class="lane">${query ? "" : layout.rows[lane]}${marker}</div>${reviewBadge(c.hash, esc)}<span>${esc(c.msg)}</span><small>${esc(c.author)}</small><time>${new Date(c.time * 1000).toLocaleDateString()}</time></button>`;
+        const track = !query && layout.centers[lane] !== undefined;
+        const marker = `<span class="commit-avatar ${track ? "" : "without-lane"}" title="${esc(c.author)}" aria-hidden="true">${esc(avatar || "?")}</span>`;
+        const trackStyle = track ? `style="--track:${layout.laneColors[lane]};--lane-x:${28 + layout.centers[lane]}px"` : "";
+        return `<button data-id="row${i}" ${trackStyle} class="row ${merge ? "merge-row" : ""} ${selected === c.hash ? "active" : ""} ${head ? "head" : ""}" title="${esc([c.msg, c.author, new Date(c.time * 1000).toLocaleString(), ...refs.map((r) => r.name)].join(" · "))}"><div class="labels ${track && badge ? "linked" : ""}">${badge}</div><div class="lane ${track ? "tracked" : ""} ${track && badge ? "linked" : ""}">${query ? "" : layout.rows[lane]}${marker}</div>${reviewBadge(c.hash, esc)}<span>${esc(c.msg)}</span><small>${esc(c.author)}</small><time>${new Date(c.time * 1000).toLocaleDateString()}</time></button>`;
       })
       .join("") +
     (data.commits.length >= limit ? btn("more", "Load more", "plus") : "");
@@ -783,6 +807,7 @@ async function detail() {
       go,
       openFile,
       menu,
+      modal,
     });
   if (!data.changes.length && !data.operation) {
     el.innerHTML = "";
@@ -805,6 +830,7 @@ async function change(op, ...args) {
     result = await git(op, ...args);
   } catch (e) {
     if (
+      op === "pull-mode" ||
       op === "replay" ||
       op === "m:rebase" ||
       op === "m:merge" ||
@@ -1054,9 +1080,27 @@ async function click(id) {
     if (remote) return change("publish", remote, data.branch);
     return;
   }
-  if (["pull", "stash", "pop", "cherry", "revert"].includes(id)) {
+  if (id === "pullMenu" || id === "pull") {
+    const { branch, head, operation, remotes, groups } = data;
+    const upstream = groups[0].find(r => r.name === branch)?.upstream || "";
+    const actions = pullActions({ canPull: !!(branch && head && upstream && !operation), hasRemotes: !!remotes.length,
+      fetchAll: () => change("fetch-all"),
+      pull: async (mode, label, detail) => {
+        if (await ask(label, branch + " ← " + upstream.replace(/^refs\/remotes\//, "") + "\n" + detail, "Pull"))
+          return change("pull-mode", mode, branch, head);
+      },
+    });
+    if (id === "pullMenu") return showPullMenu($("[data-id=pullMenu]"), actions, pullPreference(), mode => {
+      localStorage.setItem("pull-default:" + path, mode);
+      bar();
+      $("[data-id=pullMenu]")?.focus();
+    });
+    const action = actions.find(option => option.id === pullPreference()) || actions.find(option => option.id === "ff-only");
+    if (action?.enabled) return action.run();
+    return;
+  }
+  if (["stash", "pop", "cherry", "revert"].includes(id)) {
     const desc = {
-      pull: "Actualizar solo si es posible avanzar sin fusionar",
       stash: "Guardar y retirar cambios, incluidos archivos nuevos",
       pop: "Aplicar el último stash y retirarlo si se aplica correctamente",
       cherry: "Aplicar el commit " + selected.slice(0, 8),

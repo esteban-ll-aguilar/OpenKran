@@ -297,7 +297,25 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
         ("pop", []) => exec(&["stash", "pop"]),
         ("stashes", []) => exec(&["stash", "list"]),
         ("fetch", []) => exec(&["fetch"]),
-        ("pull", []) => exec(&["pull", "--ff-only"]),
+        ("fetch-all", []) => exec(&["fetch", "--all"]),
+        ("staged-summary", []) => exec(&["diff", "--cached", "--name-status", "-z", "--find-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--"]),
+        ("pull", []) => exec(&["pull", "--no-rebase", "--ff-only", "--no-autostash"]),
+        ("pull-mode", [mode, branch, head]) => {
+            name("heads", branch)?;
+            hash(head)?;
+            if exec(&["branch", "--show-current"])?.trim() != *branch
+                || exec(&["rev-parse", "--verify", "HEAD"])?.trim() != *head
+                || !current_op(dir)?.is_empty()
+            {
+                return Err("The checked-out branch changed or a Git operation is in progress. Refresh before pulling.".into());
+            }
+            match *mode {
+                "ff-only" => exec(&["pull", "--no-rebase", "--ff-only", "--no-autostash"]),
+                "merge" => exec(&["pull", "--no-rebase", "--ff", "--no-edit", "--no-autostash"]),
+                "rebase" => exec(&["pull", "--rebase", "--no-autostash"]),
+                _ => Err("Unknown pull mode".into()),
+            }
+        }
         ("push", []) => exec(&["push"]),
         ("remote", [remote, source]) => {
             name("remotes", remote)?;
@@ -636,6 +654,44 @@ mod tests {
         copy.ok("fetch", &[]);
         copy.ok("pull", &[]);
         assert_eq!(copy.ok("head", &[]).trim(), id);
+    }
+
+    #[test]
+    fn pull_modes_follow_the_explicit_strategy() {
+        let remote = Repo::empty();
+        remote.setup(&["init", "--bare", "-b", "main"]);
+        let source = Repo::new();
+        source.commit("base");
+        source.ok("remote", &["origin", remote.path()]);
+        source.ok("publish", &["origin", "main"]);
+        let merge = Repo::empty();
+        let rebase = Repo::empty();
+        for repo in [&merge, &rebase] {
+            repo.ok("clone", &[remote.path()]);
+            repo.setup(&["config", "user.name", "OpenKran"]);
+            repo.setup(&["config", "user.email", "openkran@example.com"]);
+        }
+        let merge_tip = merge.commit("merge-local");
+        let rebase_tip = rebase.commit("rebase-local");
+        let new_remote = source.commit("upstream");
+        source.ok("push", &[]);
+        assert!(merge.call("pull-mode", &["merge", "other", &merge_tip]).is_err());
+        assert!(merge.call("pull-mode", &["ff-only", "main", &merge_tip]).is_err());
+        assert_eq!(merge.ok("head", &[]).trim(), merge_tip);
+        merge.ok("pull-mode", &["merge", "main", &merge_tip]);
+        assert_eq!(git(&merge.0, &["show", "-s", "--format=%P"], None).unwrap().trim(), format!("{merge_tip} {new_remote}"));
+        rebase.ok("pull-mode", &["rebase", "main", &rebase_tip]);
+        assert_ne!(rebase.ok("head", &[]).trim(), rebase_tip);
+        assert_eq!(git(&rebase.0, &["rev-parse", "HEAD^"], None).unwrap().trim(), new_remote);
+    }
+
+    #[test]
+    fn staged_summary_excludes_worktree_only_changes() {
+        let r = Repo::new();
+        std::fs::write(r.0.join("prepared"), "staged").unwrap();
+        std::fs::write(r.0.join("not staged"), "unstaged").unwrap();
+        r.setup(&["add", "--", "prepared"]);
+        assert_eq!(r.ok("staged-summary", &[]), "A\0prepared\0");
     }
 
     #[test]
