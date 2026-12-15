@@ -477,6 +477,19 @@ try {
   if (await page.locator("dialog[open]").count() ||
       git("show", "-s", "--format=%P").toString().trim() !== previous + " " + source)
     throw Error("Explicit Merge should directly create a visible commit with two parents");
+  git("commit", "--allow-empty", "-m", "Published test commit");
+  const published = git("rev-parse", "HEAD").toString().trim();
+  git("update-ref", "refs/remotes/origin/local-rewrite", published);
+  await page.keyboard.press("Control+r");
+  const publishedRow = page.locator(".row.head").filter({hasText:"Published test commit"});
+  await publishedRow.click({button:"right"});
+  const remoteMenu = page.locator("#contextMenu");
+  await remoteMenu.getByRole("status").filter({hasText:"Published commit. Use Revert"}).waitFor();
+  if (!(await remoteMenu.getByRole("menuitem", {name:"Drop commit", exact:true}).isDisabled()) ||
+      !(await remoteMenu.getByRole("menuitem", {name:"Revert commit", exact:true}).isEnabled()))
+    throw Error("Published commits should explain why Drop is disabled and preserve Revert");
+  await page.keyboard.press("Escape");
+  if (git("rev-parse", "HEAD").toString().trim() !== published) throw Error("Publishing check changed history");
   if (errors.length) throw errors[0];
   console.log("OK");
 } finally {

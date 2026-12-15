@@ -256,7 +256,7 @@ export function showMenu({
       }),
     );
   const tip = hash === head && !!current;
-  item(
+  const editMessage = item(
     "Edit commit message",
     async () => {
       const message = await git("m:message", hash);
@@ -273,7 +273,7 @@ export function showMenu({
         if (next && next !== message.trim()) await mutate("reword", next);
       }
     },
-    tip,
+    false,
   );
   const target =
     short + " on " + destination + ". Merge commits use the first parent.";
@@ -283,7 +283,7 @@ export function showMenu({
     () => confirm("Cherry-pick commit", target, "cherry"),
     hash !== head,
   );
-  item(
+  const dropCommit = item(
     "Drop commit",
     () =>
       confirm(
@@ -295,8 +295,39 @@ export function showMenu({
           " and keep changes staged.",
         "drop",
       ),
-    tip,
+    false,
   );
+  const oneParent = data.commits.find(commit => commit.hash === hash)?.parents.length === 1;
+  if (!tip) {
+    dropCommit.title = editMessage.title = "Only the current branch tip can be rewritten here.";
+  } else if (data.operation) {
+    dropCommit.title = editMessage.title = "Finish the current Git operation first.";
+  } else {
+    const note = document.createElement("p");
+    note.className = "menu-rewrite-note";
+    note.setAttribute("role", "status");
+    note.hidden = true;
+    root.append(note);
+    dropCommit.title = editMessage.title = "Checking whether this commit is published…";
+    git("m:contains-remote", hash).then(result => {
+      if (!root.isConnected) return;
+      if (result.trim() === "false") {
+        editMessage.disabled = false;
+        editMessage.title = "Edit commit message";
+        dropCommit.disabled = !oneParent;
+        dropCommit.title = oneParent ? "Drop commit" : "Drop needs a commit with exactly one parent. Use Revert instead.";
+      } else {
+        note.hidden = false;
+        note.textContent = "Published commit. Use Revert to undo its changes without rewriting history.";
+        dropCommit.title = editMessage.title = note.textContent;
+      }
+    }).catch(() => {
+      if (!root.isConnected) return;
+      note.hidden = false;
+      note.textContent = "Could not verify if this commit is published. Refresh before rewriting it.";
+      dropCommit.title = editMessage.title = note.textContent;
+    });
+  }
   line();
   item("Apply patch", async () => {
     const file = await invoke("choose_patch");

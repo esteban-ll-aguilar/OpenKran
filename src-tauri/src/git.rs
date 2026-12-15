@@ -675,6 +675,18 @@ mod tests {
     }
 
     #[test]
+    fn published_commit_drop_status_agrees_with_mutation_guard() {
+        let r = Repo::new();
+        r.commit("base");
+        let tip = r.commit("feature");
+        assert_eq!(r.ok("m:contains-remote", &[&tip]), "false");
+        r.setup(&["update-ref", "refs/remotes/origin/main", &tip]);
+        assert_eq!(r.ok("m:contains-remote", &[&tip]), "true");
+        assert!(r.call("m:drop", &[&tip, "main", &tip, "main"]).unwrap_err().contains("Use Revert"));
+        assert_eq!(r.ok("head", &[]).trim(), tip);
+    }
+
+    #[test]
     fn local_sync() {
         let remote = Repo::empty();
         remote.setup(&["init", "--bare", "-b", "main"]);

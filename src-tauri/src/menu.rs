@@ -9,6 +9,10 @@ fn reference(dir: &Path, kind: &str, name: &str) -> GitResult {
     Ok(full)
 }
 
+fn on_remote(dir: &Path, id: &str) -> Result<bool, String> {
+    Ok(!git(dir, &["branch", "-r", "--contains", id], None)?.trim().is_empty())
+}
+
 pub(super) fn clean(dir: &Path) -> Result<(), String> {
     if !git(
         dir,
@@ -56,6 +60,7 @@ pub(super) fn run(dir: &Path, op: &str, args: &[&str]) -> GitResult {
         return Err("Select a full commit ID.".into());
     }
     match (op, rest) {
+        ("m:contains-remote", []) => return Ok(on_remote(dir, id)?.to_string()),
         ("m:message", []) => {
             return exec(&["show", "-s", "--no-show-signature", "--format=%B", id, "--"])
         }
@@ -183,7 +188,7 @@ pub(super) fn run(dir: &Path, op: &str, args: &[&str]) -> GitResult {
         }
         ("m:drop", []) | ("m:reword", [_]) if tip => {
             clean(dir)?;
-            if !exec(&["branch", "-r", "--contains", id])?.trim().is_empty() {
+            if on_remote(dir, id)? {
                 return Err("This commit is on a remote branch. Use Revert instead.".into());
             }
             if let [message] = params {
