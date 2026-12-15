@@ -1,3 +1,4 @@
+import { attachTerminal, detachTerminal, terminalVisible, toggleTerminal } from "./terminal.js";
 import { renderWork, submitWork } from "./work.js";
 import { interactiveRebase } from "./rebase.js";
 import { reviews, reviewBadge, showReviews } from "./reviews.js";
@@ -86,6 +87,12 @@ const groupsOpen = new Set([0]);
 const remoteOpen = new Set();
 let redo = null;
 const pullPreference = () => localStorage.getItem("pull-default:" + path) || "ff-only";
+function pushDestination() {
+  if (!data?.head || !data.branch || data.operation) return null;
+  const ref = data.groups[0].find(r => r.name === data.branch);
+  return ref?.pushRef.startsWith("refs/heads/") && data.remotes.includes(ref.pushRemote)
+    ? { remote: ref.pushRemote, target: ref.pushRef, local: data.branch, head: data.head } : null;
+}
 function bar() {
   closePullMenu();
   $("header").innerHTML =
@@ -108,12 +115,16 @@ function bar() {
     btn("profile", "Default Profile", "circle-user-round", "Git identity");
   $("nav").innerHTML = path
     ? `<div class="repo"><div>repository${btn("home", basename(path), "chevron-down", path)}</div>${icons["chevron-right"]}<div>branch${btn("branches", data?.branch || "HEAD", "chevron-down")}</div></div>
- <section class="actions">${btn("back", "Undo", "undo-2", "Undo local commit")}${btn("forward", "Redo", "redo-2", "Redo local commit")}<div class="pull-split">${btn("pull", pullPreference() === "fetch-all" ? "Fetch All" : "Pull", "arrow-down-to-line", "Run selected pull/fetch mode")}<button data-id="pullMenu" aria-label="Pull options" aria-haspopup="menu" aria-expanded="false" aria-controls="pullOptions">${icons["chevron-down"]}</button></div>${btn("push", "Push", "arrow-up-from-line")}${btn("create", "Branch", "git-branch")}${btn("stash", "Stash", "archive")}${btn("pop", "Pop", "archive-restore")}<i></i>${btn("terminal", "Terminal", "terminal")}</section>
+ <section class="actions">${btn("back", "Undo", "undo-2", "Undo local commit")}${btn("forward", "Redo", "redo-2", "Redo local commit")}<div class="pull-split">${btn("pull", pullPreference() === "fetch-all" ? "Fetch All" : "Pull", "arrow-down-to-line", "Run selected pull/fetch mode")}<button data-id="pullMenu" aria-label="Pull options" aria-haspopup="menu" aria-expanded="false" aria-controls="pullOptions">${icons["chevron-down"]}</button></div><div class="push-control">${btn("push", "Push", "arrow-up-from-line")}</div>${btn("create", "Branch", "git-branch")}${btn("stash", "Stash", "archive")}${btn("pop", "Pop", "archive-restore")}<i></i>${btn("terminal", "Terminal", "terminal")}</section>
  <section>${btn("actions", "Actions", "settings-2")}${btn("find", "Search", "search")}</section>`
     : btn("open", "Open", "folder-open") +
       btn("clone", "Clone", "git-fork") +
       btn("init", "Init", "circle-plus");
   if (path) {
+    const terminalButton = $('[data-id="terminal"]');
+    terminalButton.setAttribute("aria-controls", "terminalDock");
+    terminalButton.setAttribute("aria-pressed", String(terminalVisible()));
+    terminalButton.title = "Show / hide terminal";
     $("[data-id=back]").disabled =
       !data?.branch ||
       data.commits.find((c) => c.hash === data.head)?.parents.length !== 1 ||
@@ -123,6 +134,13 @@ function bar() {
     const canPull = !!data?.groups[0].some(r => r.name === data.branch && r.upstream) && !data.operation;
     $("[data-id=pull]").disabled = pullPreference() === "fetch-all" ? !data?.remotes.length : !canPull;
     $("[data-id=pullMenu]").disabled = !canPull && !data?.remotes.length;
+    const destination = pushDestination();
+    const pushButton = $('[data-id="push"]');
+    const pushHint = destination ? "Push to " + destination.remote + "/" + destination.target.slice(11)
+      : "No push destination. Set upstream in the branch menu.";
+    pushButton.disabled = !destination;
+    pushButton.title = pushButton.parentElement.title = pushHint;
+    pushButton.setAttribute("aria-description", pushHint);
     $("[data-id=pop]").disabled = !data?.stashes;
     $("[data-id=stash]").disabled = !data?.changes?.length;
   }
@@ -138,7 +156,7 @@ function refButton(k, i, ref, label = ref.name, extra = "") {
   return '<div class="ref-line ' + extra + (active ? " active" : "") + '">' +
     '<button class="wide ref-select" data-id="ref' + id + '" title="' + esc(ref.name) + '">' +
     icons[active ? "check" : ["git-branch", "cloud", "tag"][k]] + '<span>' + esc(label) + '</span>' +
-    directions(ref) + '</button><button class="ref-more" data-id="refmenu' + id +
+    '</button><span class="ref-tracking">' + directions(ref) + '</span><button class="ref-more" data-id="refmenu' + id +
     '" aria-label="Actions for ' + esc(ref.name) + '">' + moreIcon + '</button></div>';
 }
 function sidebar() {
@@ -265,6 +283,7 @@ setInterval(() => monitor(), 350);
 window.addEventListener("focus", () => monitor(true));
 document.addEventListener("visibilitychange", () => monitor(true));
 function home() {
+  detachTerminal();
   closeViewer();
   if (path) invoke("dirty", { path: "" }).catch(() => {});
   path = "";
@@ -283,6 +302,7 @@ async function open(p) {
   recent = [root, ...recent.filter((x) => x !== root)].slice(0, 10);
   localStorage.recent = JSON.stringify(recent);
   filter = "";
+  detachTerminal();
   closeViewer();
   pinned = new Set(JSON.parse(localStorage.getItem("pins:" + root) || "[]"));
   soloName = "";
@@ -343,13 +363,13 @@ async function refresh(stamp) {
   const labels = {},
     groups = [[], [], []];
   for (let line of refs.split("\n")) {
-    const [ref, id, upstream = "", track = "", symref = ""] = line.split("\t"),
+    const [ref, id, upstream = "", track = "", symref = "", pushRemote = "", pushRef = ""] = line.split("\t"),
       m = ref.match(/^refs\/(heads|remotes|tags)\/(.+)$/);
     if (!m) continue;
     const k = ["heads", "remotes", "tags"].indexOf(m[1]),
       name = m[2];
     if (k === 1 && symref) continue;
-    const entry = { name, id, k, upstream,
+    const entry = { name, id, k, upstream, pushRemote, pushRef,
       ahead: Number(track.match(/ahead (\d+)/)?.[1] || 0),
       behind: Number(track.match(/behind (\d+)/)?.[1] || 0) };
     groups[k].push(entry);
@@ -398,6 +418,7 @@ async function refresh(stamp) {
   if (!$("#center")) {
     main.innerHTML = `<aside id="side"><section>${btn("collapse", "", "circle-chevron-left", "Toggle sidebar")}${btn("list", "List", "list", "", "active")}${btn("branches", "Branches", "git-branch")}</section><p>Viewing <b id="viewing"></b></p><div class="refsearch"><input placeholder="Filter (Ctrl + Alt + f)">${icons.search}</div><div id="sideScroll"><div id="refs"></div></div><div id="sideBottom"></div><div class="pane-resize" data-pane="side" role="separator" aria-label="Resize branches panel" aria-orientation="vertical" tabindex="0"></div></aside><div id="center"><div id="filter" hidden><input placeholder="Search commits, author, branch or SHA">${btn("hidefind", "", "x", "Close search")}</div><div id="headings"><div>BRANCH / TAG</div><div>GRAPH</div><div>COMMIT MESSAGE</div>${btn("detailToggle", "", "panel-right", "Toggle commit details")}${btn("settings", "", "settings", "View settings")}</div><div id="history"></div></div><aside id="detail"></aside>`;
     initPanes();
+    attachTerminal($("#center"), path, invoke, ask);
     $("#center").insertAdjacentHTML(
       "afterend",
       '<div hidden id="viewer"></div>',
@@ -554,7 +575,7 @@ function historyRows() {
             ' data-ref-k="' + ref.k + '" data-ref-i="' +
             data.groups[ref.k].indexOf(ref) + '">' + (ref === primary ? icons.check : "") +
             '<span>' + esc(ref.name) + '</span>' + icons[["laptop", "cloud", "tag"][ref.k]] +
-            (trackingHere ? icons.cloud : "") + directions(ref) + '</b>';
+            (trackingHere ? icons.cloud : "") + '</b>';
         }).join("") + (badges.length > 2 ? '<em class="ref-overflow">+' + (badges.length - 1) + '</em>' : "");
         const merge = c.parents.length > 1;
         const track = !query && layout.centers[lane] !== undefined;
@@ -931,7 +952,7 @@ async function click(id) {
         "</pre>",
     );
   if (!path) return;
-  if (id === "terminal") return invoke("terminal", { path });
+  if (id === "terminal") return toggleTerminal();
   if (id === "actions") {
     if (selected)
       return menu(
@@ -1071,13 +1092,8 @@ async function click(id) {
     return;
   }
   if (id === "push") {
-    const remote = await ask(
-      "Publicar " + data.branch,
-      "Remotos disponibles · " + data.remotes.join(", "),
-      "Push",
-      data.remotes.includes("origin") ? "origin" : data.remotes[0] || "",
-    );
-    if (remote) return change("publish", remote, data.branch);
+    const dest = pushDestination();
+    if (dest) return change("push-tracked", dest.local, dest.head, dest.remote, dest.target);
     return;
   }
   if (id === "pullMenu" || id === "pull") {
@@ -1151,6 +1167,7 @@ document.onclick = (e) => {
   else if (id) task(() => click(id));
 };
 document.onkeydown = (e) => {
+  if (e.target.closest?.("#terminalDock")) return;
   if (
     e.key === "Escape" &&
     viewing &&

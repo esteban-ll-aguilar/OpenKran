@@ -2,37 +2,8 @@
 mod git;
 mod monitor;
 mod reviews;
-
-#[tauri::command]
-fn terminal(path: String) -> Result<(), String> {
-    let root = git::run(&path, "root", &[])?;
-    let root = root.trim_end_matches(['\r', '\n']);
-    #[cfg(target_os = "macos")]
-    let choices: &[(&str, &[&str])] = &[("/usr/bin/open", &["-a", "Terminal", root])];
-    #[cfg(windows)]
-    let choices: &[(&str, &[&str])] = &[("wt.exe", &["-d", root]), ("cmd.exe", &["/D"])];
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let choices: &[(&str, &[&str])] = &[
-        ("xdg-terminal-exec", &[]),
-        ("kitty", &[]),
-        ("alacritty", &[]),
-        ("konsole", &[]),
-        ("gnome-terminal", &[]),
-        ("xterm", &[]),
-    ];
-    for (program, args) in choices {
-        let mut cmd = std::process::Command::new(program);
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x10);
-        if let Ok(mut child) = cmd.args(*args).current_dir(root).spawn() {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            return Ok(());
-        }
-    }
-    Err("No compatible terminal found".into())
-}
+mod terminal;
+use tauri::Manager;
 
 #[tauri::command]
 async fn run(path: String, op: String, args: Vec<String>) -> Result<String, String> {
@@ -93,10 +64,17 @@ fn main() {
     reviews::initialize();
     tauri::Builder::default()
         .manage(monitor::Monitor::default())
+        .manage(terminal::Terminals::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<terminal::Terminals>().close_window(window.label());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             run,
             folder,
-            terminal,
+            terminal::terminal_open,
+            terminal::terminal_io,
             choose_patch,
             export_patch,
             reviews::reviews,

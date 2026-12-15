@@ -20,6 +20,25 @@ git("config", "user.name", "OpenKran Test");
 git("config", "user.email", "example@example.com");
 git("remote", "add", "origin", "https://github.com/example/repo.git");
 const requests = [];
+const terminals = new Map();
+const terminalCalls = [];
+const pushes = [];
+let nextTerminal = 0;
+function terminalBridge(cmd, a) {
+  terminalCalls.push([cmd, a]);
+  if (cmd === "terminal_open") {
+    if (a.path !== path) throw Error("Terminal started outside the repository");
+    const id = ++nextTerminal;
+    terminals.set(id, { out: Array.from(Buffer.from("local-test-shell$ ")), input: [] });
+    return { id, shell: "test-shell" };
+  }
+  const entry = terminals.get(a.id);
+  if (!entry) throw Error("Missing terminal session");
+  if (a.op === "read") return { bytes: entry.out.splice(0), done: false };
+  if (a.op === "write") { entry.input.push(...a.bytes); return a.bytes.length; }
+  if (a.op === "close") terminals.delete(a.id);
+  return null;
+}
 const browser = await chromium.launch({
   executablePath: process.env.OPENKRAN_CHROMIUM,
   args: ["--allow-file-access-from-files"],
@@ -32,6 +51,8 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e));
   await page.exposeFunction("bridge", (cmd, a) =>
+    cmd.startsWith("terminal_") ? terminalBridge(cmd, a) :
+    a?.op === "push-tracked" ? (pushes.push(a.args), "synthetic push") :
     cmd === "reviews"
       ? (requests.push(a),
         {
@@ -64,9 +85,21 @@ try {
           ? path
           : run(bridge, [path, a.op, ...a.args], { encoding: "utf8" }),
   );
-  await page.addInitScript(
-    () => (window.__TAURI__ = { core: { invoke: window.bridge } }),
-  );
+  await page.addInitScript(() => {
+    window.__TAURI__ = { core: { invoke: window.bridge } };
+    window.testTerminalBuffers = [];
+    let Terminal;
+    Object.defineProperty(window, "Terminal", {
+      get: () => Terminal,
+      set: ctor => {
+        Terminal = new Proxy(ctor, { construct(target, args) {
+          const instance = new target(...args);
+          window.testTerminalBuffers.push(instance);
+          return instance;
+        }});
+      },
+    });
+  });
   await page.goto(pathToFileURL(resolve("ui/index.html")).href);
   const click = (id) =>
     page
@@ -75,6 +108,51 @@ try {
       .click();
   await click("open");
   await page.waitForSelector("#history");
+  const dock = page.getByRole("region", { name: "Embedded terminal" });
+  await click("terminal");
+  await dock.waitFor();
+  try {
+    await page.waitForFunction(() => window.testTerminalBuffers[0]?.buffer.active.getLine(0)?.translateToString().includes("local-test-shell$"));
+  } catch (error) {
+    await page.screenshot({path: ".qa/terminal-diagnostic.png"});
+    const detail = await dock.locator(".term-status").textContent();
+    throw Error("Embedded terminal failed: " + detail + " / " + terminalCalls.map(([cmd, a]) => a.op || cmd).slice(0, 10).join(", "), { cause: error });
+  }
+  if (await page.locator("#center > #terminalDock").count() !== 1)
+    throw Error("Terminal is not embedded in the graph column");
+  const dockBefore = await dock.boundingBox();
+  if ((await dock.locator(".term-body").boundingBox()).width < dockBefore.width - 2)
+    throw Error("Terminal does not fill the center panel");
+  const divider = dock.getByRole("separator", {name: "Resize terminal"});
+  await divider.press("ArrowUp");
+  if ((await dock.boundingBox()).height <= dockBefore.height) throw Error("Terminal did not resize");
+  await dock.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.type("pwd");
+  for (let i = 0; i < 20 && terminals.get(1).input.length < 3; i++)
+    await new Promise(resolve => setTimeout(resolve, 25));
+  if (Buffer.from(terminals.get(1).input).toString() !== "pwd")
+    throw Error("Terminal keyboard input was not sent to the PTY");
+  await dock.getByRole("button", {name: "Hide terminal panel", exact: true}).click();
+  await dock.waitFor({state: "hidden"});
+  await click("terminal");
+  await dock.waitFor();
+  if (nextTerminal !== 1) throw Error("Hiding the terminal destroyed its session");
+  await dock.getByRole("button", {name: "New terminal"}).click();
+  await page.waitForFunction(() => document.querySelectorAll(".term-tab").length === 2);
+  await dock.getByRole("button", {name: "Close active terminal"}).click();
+  await page.locator("dialog[open] .primary").click();
+  await page.waitForFunction(() => document.querySelectorAll(".term-tab").length === 1);
+  if (terminals.size !== 1 || !terminalCalls.some(([, args]) => args.op === "resize")) {
+    await page.screenshot({path: ".qa/terminal-diagnostic.png"});
+    throw Error("Terminal close or PTY resize was not sent: " + JSON.stringify({
+      sessions: terminals.size, sizes: terminalCalls.filter(([,a]) => a.op === "resize"),
+      errors: errors.map(error => error.message),
+    }));
+  }
+  await page.screenshot({path: ".qa/terminal-dock.png"});
+  await click("terminal");
+  await dock.waitFor({state: "hidden"});
+
   if (await page.locator(".work").count())
     throw Error("Empty repository shows WIP");
   copyFileSync("ui/index.html", path + "/index.html");
@@ -139,7 +217,20 @@ try {
   git("branch", "--set-upstream-to=origin/main", "main");
   git("branch", "peer", topic);
   await page.keyboard.press("Control+r");
-  await page.locator(".ref-select", {hasText: "main"}).filter({hasText: "↑"}).waitFor();
+  await page.locator(".ref-line", {hasText: "main"}).locator(".ref-tracking").filter({hasText: "↑"}).waitFor();
+  if (!(await page.locator(".ref-line", {hasText: "main"}).first().evaluate(row => {
+    const name = row.querySelector(".ref-select").getBoundingClientRect();
+    const counters = row.querySelector(".ref-tracking").getBoundingClientRect();
+    const actions = row.querySelector(".ref-more").getBoundingClientRect();
+    return counters.width > 0 && name.right <= counters.left + 1 && counters.right <= actions.left + 1 &&
+      !row.querySelector(".ref-select .ref-direction");
+  }))) throw Error("Tracking arrows should be between the branch name and three-dot menu");
+  if ((await page.locator('[data-id=push]').getAttribute("title")) !== "Push to origin/main")
+    throw Error("Push did not disclose the upstream destination");
+  await click("push");
+  await page.locator("footer", {hasText: "push-tracked"}).waitFor();
+  if (await page.locator("dialog[open]").count() || pushes.length !== 1 || pushes[0].slice(2).join("/") !== "origin/refs/heads/main")
+    throw Error("Push asked for its known target or sent a different target");
   await click("pullMenu");
   const options = page.getByRole("menu", {name: "Pull options"});
   await options.waitFor();
@@ -174,8 +265,8 @@ try {
     throw Error("Different branches should keep their own color");
   if (await page.locator(".row").count() !== await page.locator(".row .commit-avatar").count())
     throw Error("Every commit, including merges, should have an author circle");
-  if (await peerRow.locator(".labels").evaluate(el => getComputedStyle(el).justifyContent) !== "flex-end")
-    throw Error("Branch labels should align right");
+  if (await peerRow.locator(".labels").evaluate(el => getComputedStyle(el).justifyContent) !== "flex-start")
+    throw Error("Branch labels should share the left edge of the branch column");
   git("branch", "third", topic);
   await page.keyboard.press("Control+r");
   const overflow = page.locator(".row.active .ref-overflow");
@@ -190,7 +281,7 @@ try {
   await page.locator("footer", {hasText: "feature/graph"}).waitFor();
   if (readBranch() !== "feature/graph" || await page.locator("dialog[open]").count())
     throw Error("Double click did not switch branch directly");
-  await page.locator(".ref-select", {hasText: "main"}).filter({hasText: "↑"}).dblclick();
+  await page.locator(".ref-line", {hasText: "main"}).filter({hasText: "↑"}).locator(".ref-select").dblclick();
   await page.locator("footer", {hasText: "main"}).waitFor();
   git("branch", "-D", "peer", "third");
   git("branch", "--unset-upstream", "main");

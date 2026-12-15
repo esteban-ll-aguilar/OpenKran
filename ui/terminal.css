@@ -1,0 +1,24 @@
+#history { flex: 1 1 auto; min-height: 0; }
+#terminalDock {
+  position: relative; flex: none; height: 34%; min-height: 128px; max-height: 72%;
+  display: flex; flex-direction: column; align-items: stretch; background: #111516; border-top: 1px solid #373c42;
+}
+#terminalDock[hidden] { display: none; }
+.term-resize {
+  position: absolute; inset: -4px 0 auto; height: 8px; cursor: row-resize;
+  z-index: 3; touch-action: none;
+}
+.term-resize:hover, .term-resize:focus-visible { background: #4795a682; }
+.term-bar {
+  height: 32px; flex: none; display: flex; justify-content: space-between;
+  align-items: center; gap: 4px; padding: 0 6px;
+  border-bottom: 1px solid #32363c; background: #181b20;
+}
+.term-tabs, .term-actions { display: flex; align-items: center; gap: 3px; }
+.term-tabs { min-width: 0; overflow: auto; }
+.term-bar button { padding: 3px 7px; gap: 3px; flex: none; }
+.term-tab[aria-pressed=true], nav [data-id=terminal][aria-pressed=true] { background: #424a53; color: #fff; }
+.term-status { flex: 1; color: #ffc187; font-size: .85em; }
+.term-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.term-host { position: absolute; inset: 0; padding: 8px 10px; }
+.term-host .xterm { height: 100%; }

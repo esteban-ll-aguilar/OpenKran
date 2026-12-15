@@ -703,9 +703,9 @@ nav .pull-split [data-id="pullMenu"] { min-width: 22px; padding: 0 3px; justify-
 nav .pull-split [data-id="pullMenu"] svg { width: 14px; }
 
 /* Keep branch labels and author marks connected to their exact graph lanes. */
-.labels { justify-content: flex-end; padding: 0 0 0 12px; }
+.labels { justify-content: flex-start; padding: 0 0 0 12px; }
 .labels.linked::after {
-  content: ""; flex: 0 0 8px; align-self: center; border-top: 1px solid var(--track);
+  content: ""; flex: 1 0 8px; align-self: center; border-top: 1px solid var(--track);
   opacity: .56;
 }
 .lane { padding-left: 28px; }
@@ -741,3 +741,8 @@ nav .pull-split [data-id="pullMenu"] svg { width: 14px; }
 .head .labels b.k0[style] { background: color-mix(in srgb, var(--branch-tint) 60%, #19222f); }
 .merge-row .commit-avatar { outline: 1px solid var(--track); outline-offset: 1px; }
 .commit-avatar.without-lane { left: 42px; border-color: #587786; }
+
+.ref-tracking { display: flex; flex: none; gap: 6px; padding-inline: 3px; align-items: center; }
+.ref-tracking:empty { display: none; }
+
+.push-control > button:disabled { pointer-events: none; }

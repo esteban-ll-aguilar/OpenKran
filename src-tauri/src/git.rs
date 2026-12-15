@@ -192,7 +192,7 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
             if !git(dir,&["rev-parse","--verify","--quiet","HEAD"],Some(1))?.is_empty(){cmd.push("HEAD");}
             exec(&cmd)?.lines().position(|h| h==*id).map(|n|(n+1).to_string()).ok_or_else(||"Commit unavailable".to_string())
         }
-        ("refs", []) => exec(&["for-each-ref", "--format=%(refname)%09%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)%09%(upstream)%09%(upstream:track)%09%(symref)"]),
+        ("refs", []) => exec(&["for-each-ref", "--format=%(refname)%09%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)%09%(upstream)%09%(upstream:track)%09%(symref)%09%(upstream:remotename)%09%(upstream:remoteref)"]),
         ("log", [] | [_]) => {
             let mut cmd = vec!["log", "--all", "--topo-order", "--no-decorate", "--no-show-signature", "--format=%H%x00%P%x00%an%x00%at%x00%s"];
             let count;
@@ -317,6 +317,28 @@ pub fn run(path: &str, op: &str, args: &[String]) -> Result<String, String> {
             }
         }
         ("push", []) => exec(&["push"]),
+        ("push-tracked", [local, head, remote, target]) => {
+            name("heads", local)?;
+            name("remotes", remote)?;
+            hash(head)?;
+            let dst = target.strip_prefix("refs/heads/").ok_or("An upstream branch is required")?;
+            name("heads", dst)?;
+            let local_ref = format!("refs/heads/{local}");
+            let tracking = exec(&["for-each-ref",
+                "--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)", &local_ref])?;
+            if exec(&["branch", "--show-current"])?.trim() != *local
+                || exec(&["rev-parse", "--verify", "HEAD"])?.trim() != *head
+                || !tracking.lines().any(|line| line == format!("{local_ref}\t{remote}\t{target}"))
+                || !current_op(dir)?.is_empty()
+            {
+                return Err("The branch or push destination changed. Refresh before pushing.".into());
+            }
+            exec(&["remote", "get-url", "--push", remote])?;
+            // Send only the reviewed commit to its explicit tracking branch.
+            let mirror = format!("remote.{remote}.mirror=false");
+            let refspec = format!("{head}:{target}");
+            exec(&["-c", &mirror, "push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, &refspec])
+        }
         ("remote", [remote, source]) => {
             name("remotes", remote)?;
             exec(&["remote", "add", remote, url(source)?])
@@ -624,8 +646,8 @@ mod tests {
         r.ok("tag", &["v1", &base]);
         r.setup(&["tag", "-a", "annotated", "-m", "tag", &topic]);
         let refs = r.ok("refs", &[]);
-        assert!(refs.contains(&format!("refs/tags/v1\t{base}\t\t\t\n")));
-        assert!(refs.contains(&format!("refs/tags/annotated\t{topic}\t\t\t\n")));
+        assert!(refs.contains(&format!("refs/tags/v1\t{base}\t\t\t\t\t\n")));
+        assert!(refs.contains(&format!("refs/tags/annotated\t{topic}\t\t\t\t\t\n")));
         r.setup(&["switch", "--detach", &base]);
         let detached = r.commit("isolated");
         assert!(r.ok("log", &[]).contains(&detached));
@@ -650,7 +672,8 @@ mod tests {
         assert!(copy.call("clone", &[remote.path()]).is_err());
         assert_eq!(copy.ok("branch", &[]), "main\n");
         let id = r.commit("two");
-        r.ok("push", &[]);
+        assert!(r.call("push-tracked", &["main", &id, "origin", "refs/heads/other"]).is_err());
+        r.ok("push-tracked", &["main", &id, "origin", "refs/heads/main"]);
         copy.ok("fetch", &[]);
         copy.ok("pull", &[]);
         assert_eq!(copy.ok("head", &[]).trim(), id);

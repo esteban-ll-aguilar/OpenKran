@@ -10,11 +10,13 @@ Abre solo repositorios de confianza. Git puede ejecutar hooks, filtros y asisten
 - Un clic en una rama del panel local lleva a su commit; el doble clic cambia de rama. Usa los tres puntos para ver sus acciones. Arrastra los bordes de los paneles para cambiar su ancho. ↑ y ↓ muestran commits pendientes respecto de la última referencia de seguimiento local (usa Fetch para actualizarla).
 - Selecciona un commit para ver sus archivos. Summarize changes muestra un resumen local de un commit existente sin modificarlo. Pulsa un archivo para ver el diff. Rama parte del commit seleccionado o de HEAD en la vista Cambios.
 - Usa + y − para preparar o retirar archivos. Ctrl+Enter confirma desde el mensaje. El commit incluye todo el índice. Suggest message propone un título y una descripción editables con los archivos preparados, usando reglas locales, sin IA, red ni acceso al contenido del diff.
-- Pull sigue usando avance rápido obligatorio. La flecha elige la acción del botón (avance rápido, merge si diverge, rebase o Fetch All) para ese repositorio sin ejecutar nada al seleccionar. Push publica la rama actual y establece el remoto de seguimiento. Stash incluye archivos nuevos.
+- Pull sigue usando avance rápido obligatorio. La flecha elige la acción del botón (avance rápido, merge si diverge, rebase o Fetch All) para ese repositorio sin ejecutar nada al seleccionar. Push muestra su destino y envía directamente a la rama de seguimiento. Si todavía no hay destino, usa Set Upstream o publica desde el menú de la rama. Stash incluye archivos nuevos.
 - Al quedar limpio el repositorio se oculta WIP. Pulsa un archivo del commit para revisar el diff en el centro. Escape vuelve al grafo. El botón derecho sobre un commit abre sus acciones.
 - File View muestra el contenido de la revisión. Edit This File y Edit in VS Code actúan sobre la copia de trabajo. Revert Hunk en un commit exige que el archivo esté limpio y coincida con la revisión.
 - Para conflictos de texto elige el contenido actual, entrante o ambos, revisa el resultado, guarda y prepara el archivo. Continue termina el merge. Para conflictos de archivos binarios, eliminados o renombrados utiliza Git.
 - Los cambios externos se detectan automáticamente. Ctrl+R permite actualizar manualmente.
+
+- Terminal abre un panel debajo del grafo en Linux. Empieza en la raíz del repositorio, permite varias pestañas y conserva las sesiones al ocultarlo. En Windows el panel interactivo todavía no está disponible.
 
 ## GitHub y GitLab
 
